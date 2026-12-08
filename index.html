@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Hai công cụ soạn tài liệu và đề thi Toán, Vật lí, Hóa học.">
+<title>Góc soạn tài liệu | Nguyễn Duy Quang</title>
+<style>
+  :root { color-scheme:light; --ink:#102748; --muted:#455873; --blue:#184ca2; --paper:#fff; --line:#d7e1ef; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; font-family:"Segoe UI",system-ui,sans-serif; color:var(--ink);
+    background:radial-gradient(ellipse at top right,#dceaff 0,transparent 48%),#f4f7fb; }
+  .wrap { width:min(1064px,100% - 48px); margin:auto; }
+  header { border-bottom:1px solid var(--line); background:#f8fbff; }
+  .brand { min-height:68px; display:flex; align-items:center; gap:12px; font-weight:700; }
+  .brand span { display:grid; place-items:center; width:38px; height:38px; border-radius:10px; background:var(--ink); color:white; font-size:23px; }
+  main { padding:66px 0 48px; }
+  .eyebrow { color:var(--blue); font-weight:750; font-size:.875rem; letter-spacing:.08em; text-transform:uppercase; }
+  h1 { font-size:clamp(2.35rem,6vw,4.35rem); line-height:1.04; letter-spacing:-.045em; margin:12px 0 18px; }
+  .intro { margin:0 0 36px; max-width:650px; color:var(--muted); font-size:1.11rem; line-height:1.6; }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+  .tool { display:flex; flex-direction:column; min-width:0; border:1px solid var(--line); border-radius:18px; padding:25px;
+    background:var(--paper); box-shadow:0 8px 18px #1027480b; }
+  .icon { display:grid; place-items:center; width:48px; height:48px; border-radius:13px; font-size:1.5rem; font-weight:650; color:#1c4fa5; background:#e7efff; }
+  .exam .icon { color:#145c4c; background:#e4f5ee; }
+  h2 { margin:17px 0 8px; font-size:clamp(1.3rem,3vw,1.65rem); letter-spacing:-.02em; }
+  .tool p { margin:0 0 22px; line-height:1.55; color:var(--muted); }
+  .open { margin-top:auto; display:inline-flex; align-self:flex-start; align-items:center; min-height:46px;
+    border-radius:10px; padding:10px 16px; background:#184ca2; color:white; font-weight:650; text-decoration:none; }
+  .open:hover { background:#123a7c; }
+  .exam .open { background:#145c4c; }
+  .exam .open:hover { background:#0c493c; }
+  a:focus-visible { outline:3px solid #b16000; outline-offset:4px; }
+  footer { border-top:1px solid var(--line); padding:20px 0 26px; color:var(--muted); font-size:.93rem; line-height:1.5; }
+  @media(max-width:640px) { .wrap { width:calc(100% - 32px); } main { padding-top:40px; } .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><div class="wrap brand"><span aria-hidden="true">∑</span> Nguyễn Duy Quang</div></header>
+<main class="wrap">
+  <div class="eyebrow">TOÁN · VẬT LÍ · HÓA HỌC</div>
+  <h1>Góc soạn tài liệu</h1>
+  <p class="intro">Chọn công cụ để chuyển công thức hoặc soạn đề thi, sau đó xuất Word hay lưu PDF.</p>
+  <div class="grid">
+    <section class="tool" aria-labelledby="latex-title">
+      <div class="icon" aria-hidden="true">√x</div>
+      <h2 id="latex-title">Chuyển LaTeX và Markdown</h2>
+      <p>Dán nội dung, xem trước công thức và xuất thành tài liệu Word hoặc PDF.</p>
+      <a class="open" href="./chuyen-cong-thuc.html">Mở công cụ chuyển đổi</a>
+    </section>
+    <section class="tool exam" aria-labelledby="exam-title">
+      <div class="icon" aria-hidden="true">✓</div>
+      <h2 id="exam-title">Biên soạn đề thi và lời giải</h2>
+      <p>Chỉnh đề, thêm hình và xuất riêng bản giáo viên hoặc bản học sinh. Dùng bản đã sửa xuất DOCX và PDF.</p>
+      <a class="open" href="./soan-de.html">Mở công cụ soạn đề</a>
+    </section>
+  </div>
+</main>
+<footer><div class="wrap">Để trở lại trang này từ một công cụ, dùng nút Quay lại của trình duyệt.</div></footer>
+</body>
+</html>
