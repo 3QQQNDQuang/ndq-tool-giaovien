@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Hai công cụ soạn tài liệu và đề thi Toán, Vật lí, Hóa học.">
+<meta name="description" content="Ba công cụ để chuyển công thức, biên soạn đề và tạo đề theo ma trận.">
 <title>Góc soạn tài liệu | Nguyễn Duy Quang</title>
 <style>
   :root { color-scheme:light; --ink:#102748; --muted:#455873; --blue:#184ca2; --paper:#fff; --line:#d7e1ef; }
@@ -18,10 +18,13 @@
   .eyebrow { color:var(--blue); font-weight:750; font-size:.875rem; letter-spacing:.08em; text-transform:uppercase; }
   h1 { font-size:clamp(2.35rem,6vw,4.35rem); line-height:1.04; letter-spacing:-.045em; margin:12px 0 18px; }
   .intro { margin:0 0 36px; max-width:650px; color:var(--muted); font-size:1.11rem; line-height:1.6; }
-  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+  .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; }
   .tool { display:flex; flex-direction:column; min-width:0; border:1px solid var(--line); border-radius:18px; padding:25px;
     background:var(--paper); box-shadow:0 8px 18px #1027480b; }
   .icon { display:grid; place-items:center; width:48px; height:48px; border-radius:13px; font-size:1.5rem; font-weight:650; color:#1c4fa5; background:#e7efff; }
+  .matrix .icon { color:#603294; background:#f1eafa; }
+  .matrix .open { background:#603294; }
+  .matrix .open:hover { background:#47206f; }
   .exam .icon { color:#145c4c; background:#e4f5ee; }
   h2 { margin:17px 0 8px; font-size:clamp(1.3rem,3vw,1.65rem); letter-spacing:-.02em; }
   .tool p { margin:0 0 22px; line-height:1.55; color:var(--muted); }
@@ -32,6 +35,7 @@
   .exam .open:hover { background:#0c493c; }
   a:focus-visible { outline:3px solid #b16000; outline-offset:4px; }
   footer { border-top:1px solid var(--line); padding:20px 0 26px; color:var(--muted); font-size:.93rem; line-height:1.5; }
+  @media(min-width:641px) and (max-width:880px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media(max-width:640px) { .wrap { width:calc(100% - 32px); } main { padding-top:40px; } .grid { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -53,6 +57,12 @@
       <h2 id="exam-title">Biên soạn đề thi và lời giải</h2>
       <p>Chỉnh đề, thêm hình và xuất riêng bản giáo viên hoặc bản học sinh. Dùng bản đã sửa xuất DOCX và PDF.</p>
       <a class="open" href="./soan-de.html">Mở công cụ soạn đề</a>
+    </section>
+    <section class="tool matrix" aria-labelledby="matrix-title">
+      <div class="icon" aria-hidden="true">▦</div>
+      <h2 id="matrix-title">Xưởng đề ôn tập</h2>
+      <p>Tạo đề theo môn, chủ đề, ma trận hoặc cấu trúc dán từ văn bản. Chọn Gemini, ChatGPT hoặc AI khác.</p>
+      <a class="open" href="./tao-de-on-tap.html">Mở Xưởng đề ôn tập</a>
     </section>
   </div>
 </main>
