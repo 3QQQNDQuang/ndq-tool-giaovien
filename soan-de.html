@@ -1048,7 +1048,9 @@ SOFTWARE.
           const number = examData.fromSource || /[.:)]$/.test(q.number) ? q.number : q.number+'.';
           html += `<div class="question-stem">${number ? '<strong>'+escapeHtml(number)+'</strong> ' : ''}${renderMathHtml(q.stem)}</div>`;
 
-          if (q.questionSvg && q.questionSvg.trim()) {
+          if (q.questionImage) {
+            html += `<div class="diagram-wrapper"><img src="${q.questionImage}" alt="Hình gốc trong đề" style="max-width:100%;max-height:70mm;width:auto;height:auto;"></div>`;
+          } else if (q.questionSvg && q.questionSvg.trim()) {
             html += `<div class="diagram-wrapper">${q.questionSvg}</div>`;
           }
 
@@ -1391,7 +1393,8 @@ SOFTWARE.
       const object=(properties,required)=>({type:'object',properties,required});
       const question=object({
         number:str, stem:str, kind:{type:'string',enum:['mcq','truefalse','short','written','mixed']},
-        options:array(str),correctAnswer:str,explanation:str,questionSvg:str,solutionSvg:str,needsReview:bool
+        options:array(str),correctAnswer:str,explanation:str,questionSvg:str,solutionSvg:str,needsReview:bool,
+        figure:object({page:{type:'integer'},x:{type:'integer'},y:{type:'integer'},w:{type:'integer'},h:{type:'integer'}},['page','x','y','w','h'])
       },['number','stem','kind','options','explanation']);
       const section=object({
         title:str,before:str,instructions:str,after:str,continuesPrevious:bool,
@@ -1403,7 +1406,7 @@ SOFTWARE.
       },pdf ? ['pagesRead','unreadablePages','sections'] : ['unreadablePages','sections']);
     })();
 
-    async function requestGeminiExam(endpoint, parts, phase='', pdf=false) {
+    async function requestGeminiExam(endpoint, parts, phase='', pdf=false, schema=null) {
       let response;
       let trySchema=!!endpoint.apiKey && !endpoint.withoutSchema;
       for (let attempt=0;attempt<3;attempt++) {
@@ -1415,7 +1418,7 @@ SOFTWARE.
           response=await fetch(endpoint.url,{method:'POST',headers,signal:controller.signal,
             body:JSON.stringify({contents:[{parts}],generationConfig:{
               responseMimeType:'application/json',
-              ...(trySchema ? {responseJsonSchema:examJsonSchema(pdf)} : {})
+              ...(trySchema ? {responseJsonSchema:schema||examJsonSchema(pdf)} : {})
             }})});
           if(response.status===400 && trySchema && attempt<2){
             // Compatibility fallback for a model that rejects the schema config.
@@ -1473,6 +1476,32 @@ SOFTWARE.
       }finally{canvas.width=canvas.height=1;page.cleanup();}
     }
 
+    function parseSourceFigure(v) {
+      if(!v || !['page','x','y','w','h'].every(k=>Number.isInteger(v[k]))) return null;
+      const {page,x,y,w,h}=v;
+      if(page<1 || x<0 || y<0 || w<10 || h<10 || x+w>1000 || y+h>1000) return null;
+      return {page,x,y,w,h};
+    }
+
+    async function cropSourceFigure(part, fig) {
+      const im=new Image();
+      im.src='data:image/jpeg;base64,'+part.inline_data.data;
+      await im.decode();
+      const {naturalWidth:iw,naturalHeight:ih}=im;
+      const sx=Math.round(iw*fig.x/1000), sy=Math.round(ih*fig.y/1000);
+      const sw=Math.round(iw*fig.w/1000), sh=Math.round(ih*fig.h/1000);
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.min(1000,sw);canvas.height=Math.max(1,Math.round(sh*canvas.width/sw));
+      canvas.getContext('2d').drawImage(im,sx,sy,sw,sh,0,0,canvas.width,canvas.height);
+      const result=canvas.toDataURL('image/jpeg',.9);
+      canvas.width=canvas.height=1;
+      return result;
+    }
+
+    const oneSolutionSchema={type:'object',properties:{
+      explanation:{type:'string'},correctAnswer:{type:'string'},needsReview:{type:'boolean'}
+    },required:['explanation','correctAnswer','needsReview']};
+
     async function compileAllPdf(work, paste, prompt, endpoint, jobVersion) {
       const {pdf,texts}=work,total=pdf.numPages,all=[];
       // Resume only in this tab, for the same file/content/preferences/model.
@@ -1492,7 +1521,9 @@ SOFTWARE.
           }else all.push(section);
         }
       }
-      async function batch(start,end,retrying=false,prepared=null){
+      async function batch(start,end,pass=0,prepared=null){
+        const retrying=pass>0;
+        const separated=pass===2;
         check();
         const batchKey=start+':'+end;
         if(done.has(batchKey)){
@@ -1503,13 +1534,15 @@ SOFTWARE.
           await batch(start,start);await batch(end,end);return;
         }
         const label=(start===end?'Trang '+start:'Trang '+start+'–'+end)+' / '+total;
-        showStatus(label+(retrying ? ': Gemini trả về lỗi định dạng. Đang thử lại riêng trang này…' : ': đang đọc và giải…'),'info');
+        showStatus(label+(separated ? ': đang tách phần đề và lời giải…' : retrying ? ': đang thử lại riêng trang này…' : ': đang đọc và giải…'),'info');
         let parts;
         try{
           const targets=Array.from({length:end-start+1},(_,i)=>start+i);
           const note='Chỉ biên dịch và giải các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Một phần tiếp diễn PHẢI đặt continuesPrevious:true; chỉ đánh dấu true cho phần đang tiếp diễn từ trang trước, không dùng cho phần hoặc đề mới. Không lặp lại tiêu đề/hướng dẫn đã chép. Ghi chính xác before/instructions/after khi có chữ gốc ở trang đích. Trang bìa hoặc trang chỉ có chữ ngoài câu hỏi có thể trả một mục questions:[] kèm chữ gốc; trang không có nội dung mới dùng sections:[]. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
           const retryNote=retrying ? '\nPhản hồi lần trước không hợp lệ hoặc chưa đủ. Đọc lại trang đích và trả đủ câu theo thứ tự. Không tự sửa đề. Lời giải rõ nhưng gọn, SVG đơn giản nếu có hình. Trả duy nhất một JSON hoàn chỉnh: xuống dòng trong chuỗi phải escape, mọi dấu gạch chéo ngược LaTeX phải escape hai lần theo JSON.' : '';
-          parts=[{text:prompt+'\n\n'+note+retryNote+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
+          const teacherScan='\nBẢN GIÁO VIÊN: nhận biết ranh giới giữa phần đề và đáp án/hướng dẫn chấm. Sau chữ HẾT của một đề, các dòng Câu trong bảng lời giải hoặc cột Hướng dẫn/Điểm KHÔNG phải câu hỏi mới; trang chỉ chứa bảng chấm trả sections:[]. Nếu bắt đầu một đề mới thật sự thì đọc tiếp. Các khối Hướng dẫn giải, Đáp số, chữ đáp án màu hoặc bôi vàng chỉ dùng để kiểm tra lời giải; không chép vào câu hỏi hay lặp nguyên bảng. Giữ nguyên các dòng chỉ dẫn, điểm số đề bài và chữ HẾT tại đúng vị trí. Không biến một ảnh chụp/ảnh minh hoạ trong đề thành SVG dài. Nếu có hình đề, đặt figure:{page,x,y,w,h} là khung hình gốc (kèm nhãn/chú thích nếu có), tọa độ nguyên từ 0 đến 1000 trên toàn trang, gốc trên trái. Công cụ cắt ảnh gốc; questionSvg để trống. Hình trong bảng đáp án không phải hình đề.';
+          const task=separated?'\nLẦN NÀY CHỈ CHÉP ĐỀ, KHÔNG GIẢI. explanation để trống; không trả SVG, không chép bảng hướng dẫn chấm. Chỉ giữ nội dung đề gốc, options, kind, figure và bố cục đúng. Nếu nhận ra đáp án đã đánh dấu chắc chắn, có thể ghi correctAnswer. Công cụ sẽ giải riêng từng câu sau đó.':'';
+          parts=[{text:prompt+'\n\n'+note+teacherScan+retryNote+task+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
           if(prepared) parts.push(...prepared);
           else for(let page=Math.max(1,start-1);page<=Math.min(total,end+1);page++){
             check();
@@ -1525,9 +1558,47 @@ SOFTWARE.
           if(Array.isArray(data.unreadablePages)&&data.unreadablePages.length)throw Object.assign(Error('Gemini báo không đọc rõ trang '+data.unreadablePages.join(', ')+'.'),{splitPdfBatch:true});
           let clean=[];
           if(data.sections.length){
-            try{clean=verifyAiExam(data,true).sections;}
+            try{clean=verifyAiExam(data,!separated).sections;}
             catch(e){e.splitPdfBatch=true;throw e;}
           }
+          const pageParts=new Map();
+          for(let i=1;i<parts.length-1;i+=2){
+            const m=/^TRANG (?:ĐÍCH|THAM CHIẾU) (\d+)/.exec(parts[i].text||'');
+            if(m&&parts[i+1].inline_data)pageParts.set(Number(m[1]),parts[i+1]);
+          }
+          for(const sec of clean){
+            for(const q of sec.questions){
+              check();
+              const part=q.figure&&pageParts.get(q.figure.page);
+              if(part){
+                try{q.questionImage=await cropSourceFigure(part,q.figure);}
+                catch{q.needsReview=true;}
+              }else if(q.figure)q.needsReview=true;
+              if(separated){
+                const info={number:q.number,stem:q.stem,options:q.options,kind:q.kind,markedAnswer:q.correctAnswer};
+                const solve=[{text:'Chỉ giải đúng một câu được cung cấp dưới dạng JSON, không chép lại hoặc sửa đề, không thêm câu. Trả JSON gồm explanation (lời giải rõ, giải riêng từng ý), correctAnswer (chỉ chữ nhãn gốc nếu là trắc nghiệm một đáp án và đủ căn cứ, còn lại để trống), needsReview (true nếu đề có điểm bất định hoặc thiếu dữ kiện). Công thức LaTeX đặt trong dấu đô la, escape đúng JSON. Đề: '+JSON.stringify(info)}];
+                if(q.questionImage)solve.push({inline_data:{mime_type:'image/jpeg',data:q.questionImage.split(',')[1]}});
+                let solution;
+                for(let attempt=0;attempt<2;attempt++){
+                  try{
+                    solution=await requestGeminiExam(endpoint,solve,label+' · '+(q.number||'câu đang xử lý')+' · ',false,oneSolutionSchema);
+                    check();
+                    if(typeof solution?.explanation!=='string'||!solution.explanation.trim())
+                      throw Object.assign(Error('Gemini chưa trả lời giải cho '+(q.number||'câu này')+'.'),{splitPdfBatch:true});
+                    break;
+                  }catch(e){
+                    if(attempt||!e.splitPdfBatch)throw e;
+                  }
+                }
+                const checked=verifyAiExam({sections:[{title:sec.title,questions:[
+                  {...q,explanation:solution.explanation,correctAnswer:solution.correctAnswer,
+                   needsReview:q.needsReview||solution.needsReview===true}
+                ]}]},true).sections[0].questions[0];
+                Object.assign(q,checked);
+              }
+            }
+          }
+          check();
           append(clean);
           done.set(batchKey,structuredClone(clean));
         }catch(e){
@@ -1536,8 +1607,8 @@ SOFTWARE.
             parts=null;
             await batch(start,start);await batch(end,end);return;
           }
-          if(e.splitPdfBatch && !retrying && parts){
-            await batch(start,end,true,parts.slice(1));return;
+          if(e.splitPdfBatch && pass<2 && parts){
+            await batch(start,end,pass+1,parts.slice(1));return;
           }
           const next=done.size ? ' Bấm biên dịch lại trong cùng tab để tiếp tục; các trang đã xử lý được giữ tạm.' : '';
           throw Error(label+': '+(e.name==='AbortError'?'Gemini phản hồi quá lâu.':e.message)+next);
@@ -1790,7 +1861,10 @@ SOFTWARE.
             const correctAnswer = kind==='mcq' && choiceLetters(options).includes(label) ? label : '';
             if (q.needsReview===true || (kind==='mcq' && (!options.length || !correctAnswer))) review++;
             count++;
+            const questionImage=typeof q.questionImage==='string' && q.questionImage.length<=2500000 &&
+              /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(q.questionImage) ? q.questionImage : '';
             return {number, stem, options, kind, correctAnswer, explanation, needsReview:q.needsReview===true,
+              figure:parseSourceFigure(q.figure),questionImage,
               questionSvg: safeExamSvg(q.questionSvg), solutionSvg: safeExamSvg(q.solutionSvg)};
           }) };
       });
