@@ -676,6 +676,7 @@ SOFTWARE.
     let uploadedImageBase64 = null;
     let uploadedMimeType = null;
     let extractedTextFromFile = '';
+    let uploadedPdf = null, uploadVersion = 0, readingFile = false;
 
     let activeDiagramSectionIdx = 0;
     let activeDiagramQuestionIdx = 0;
@@ -1309,45 +1310,53 @@ SOFTWARE.
       renderPreview();
     }
 
+    function discardUploadedPdf() {
+      if(uploadedPdf)void uploadedPdf.pdf.destroy().catch(()=>{});
+      uploadedPdf=null;
+    }
+
     async function handleFileSelect(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      uploadedFile = file;
-      uploadedImageBase64 = null;
-      uploadedMimeType = file.type;
-      extractedTextFromFile = '';
-
+      const file=event.target.files[0];
+      if(!file)return;
+      const generation=++uploadVersion;
+      discardUploadedPdf();
+      uploadedFile=file;uploadedImageBase64=null;uploadedMimeType=file.type;extractedTextFromFile='';
+      readingFile=true;
       document.getElementById('fileBadge').classList.remove('hidden');
-      document.getElementById('fileNameLabel').textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
-      showStatus('Đang đọc nội dung tệp tải lên...', 'info');
-
-      try {
-        if (file.type.startsWith('image/')) {
-          uploadedImageBase64 = await fileToBase64(file);
-          showStatus('Đã nạp ảnh đề thi. Nhấn "Biên dịch & Giải chi tiết ngay" để xử lý.', 'success');
-        } else if (file.name.toLowerCase().endsWith('.pdf')) {
-          extractedTextFromFile = await extractPdfTextAndPreview(file);
-          showStatus('Đã trích xuất nội dung PDF. Nhấn "Biên dịch & Giải chi tiết ngay" để tạo lời giải và hình vẽ.', 'success');
-        } else if (file.name.toLowerCase().endsWith('.docx')) {
-          const arrayBuffer = await file.arrayBuffer();
-          const result = await mammoth.extractRawText({ arrayBuffer });
-          extractedTextFromFile = result.value;
-          showStatus('Đã trích xuất nội dung Word (.docx). Nhấn "Biên dịch & Giải chi tiết ngay".', 'success');
-        } else {
-          extractedTextFromFile = await file.text();
-          showStatus('Đã đọc tệp văn bản. Nhấn "Biên dịch & Giải chi tiết ngay".', 'success');
+      const fileLabel=document.getElementById('fileNameLabel');
+      fileLabel.textContent=file.name+' ('+(file.size/1024).toFixed(0)+' KB)';
+      showStatus('Đang đọc nội dung tệp tải lên…','info');
+      try{
+        const extension=file.name.toLowerCase();
+        if(file.type.startsWith('image/')){
+          const image=await fileToBase64(file);
+          if(generation!==uploadVersion)return;
+          uploadedImageBase64=image;
+          showStatus('Đã nạp ảnh đề thi. Thầy có thể bấm biên dịch.','success');
+        }else if(extension.endsWith('.pdf')){
+          const loaded=await readPdfForExam(file);
+          if(generation!==uploadVersion){void loaded.pdf.destroy().catch(()=>{});return;}
+          uploadedPdf=loaded;
+          extractedTextFromFile=loaded.texts.map((t,i)=>t?'--- Trang '+(i+1)+' ---\n'+t:'').filter(Boolean).join('\n\n');
+          fileLabel.textContent=file.name+' · '+loaded.pdf.numPages+' trang';
+          showStatus('Đã nạp PDF '+loaded.pdf.numPages+' trang. Gemini sẽ đọc lần lượt tất cả các trang, kể cả trang scan.','success');
+        }else{
+          let value;
+          if(extension.endsWith('.docx'))value=(await mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()})).value;
+          else value=await file.text();
+          if(generation!==uploadVersion)return;
+          extractedTextFromFile=value;
+          showStatus('Đã đọc nội dung tệp. Thầy có thể bấm biên dịch.','success');
         }
-      } catch (err) {
-        console.error(err);
-        showStatus('Lỗi đọc tệp: ' + err.message, 'error');
-      }
+      }catch(e){if(generation===uploadVersion)showStatus('Không đọc được tệp: '+e.message,'error');}
+      finally{if(generation===uploadVersion)readingFile=false;}
     }
 
     function clearUploadedFile() {
-      uploadedFile = null;
-      uploadedImageBase64 = null;
-      extractedTextFromFile = '';
-      document.getElementById('fileInput').value = '';
+      ++uploadVersion;readingFile=false;
+      discardUploadedPdf();
+      uploadedFile=null;uploadedImageBase64=null;extractedTextFromFile='';
+      document.getElementById('fileInput').value='';
       document.getElementById('fileBadge').classList.add('hidden');
       document.getElementById('statusBox').classList.add('hidden');
     }
@@ -1361,30 +1370,119 @@ SOFTWARE.
       });
     }
 
-    async function extractPdfTextAndPreview(file) {
-      const arrayBuffer = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      let fullText = '';
-      const maxPages = Math.min(pdf.numPages, 15);
-      for (let i = 1; i <= maxPages; i++) {
-        const page = await pdf.getPage(i);
-        const textContent = await page.getTextContent();
-        const pageStr = textContent.items.map(item => item.str).join(' ');
-        fullText += `\n--- Trang ${i} ---\n` + pageStr;
+    async function requestGeminiExam(endpoint, parts, phase='') {
+      let response;
+      for (let attempt=0;attempt<3;attempt++) {
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),120000);
+        try {
+          response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+            body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0.2,responseMimeType:'application/json'}})});
+          if(response.ok){
+            const data=await response.json();
+            const candidate=data?.candidates?.[0];
+            if(candidate?.finishReason==='MAX_TOKENS')throw Object.assign(new Error('Gemini trả lời chưa hết vì giới hạn độ dài.'),{splitPdfBatch:true});
+            if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('Gemini không hoàn tất phản hồi ('+candidate.finishReason+').');
+            const raw=candidate?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
+            try{return readAiExamJson(raw);}
+            catch(e){e.splitPdfBatch=true;throw e;}
+          }
+        }finally{clearTimeout(timer);}
+        if(![429,502,503,504].includes(response.status)||attempt===2)break;
+        showStatus(phase+'Gemini đang bận (HTTP '+response.status+'). Đang thử lại '+(attempt+1)+'/2…','info');
+        await new Promise(r=>setTimeout(r,1200*(attempt+1)));
       }
-      if (pdf.numPages >= 1) {
-        const firstPage = await pdf.getPage(1);
-        const viewport = firstPage.getViewport({ scale: 1.5 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        const ctx = canvas.getContext('2d');
-        await firstPage.render({ canvasContext: ctx, viewport }).promise;
-        uploadedImageBase64 = canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
-        uploadedMimeType = 'image/jpeg';
-      }
-      return fullText;
+      throw Error('Gemini báo HTTP '+(response?.status??'lỗi kết nối')+'.');
     }
+
+    async function readPdfForExam(file) {
+      if(!window.pdfjsLib)throw Error('Không tải được bộ đọc PDF. Hãy tải lại trang và kiểm tra kết nối Internet.');
+      const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+      try{
+        const texts=[];
+        for(let i=1;i<=pdf.numPages;i++){
+          const page=await pdf.getPage(i);
+          const content=await page.getTextContent();
+          const words=content.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('').trim();
+          texts.push(words);
+        }
+        return {pdf,texts};
+      }catch(e){void pdf.destroy().catch(()=>{});throw e;}
+    }
+
+    async function pdfPagePart(pdf, number) {
+      const page=await pdf.getPage(number);
+      const base=page.getViewport({scale:1});
+      const scale=Math.min(2.6,1800/Math.max(base.width,base.height));
+      const viewport=page.getViewport({scale});
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      try{
+        await page.render({canvasContext:canvas.getContext('2d',{alpha:false}),viewport,background:'#fff'}).promise;
+        return {inline_data:{mime_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.88).split(',')[1]}};
+      }finally{canvas.width=canvas.height=1;page.cleanup();}
+    }
+
+    async function compileAllPdf(work, paste, prompt, endpoint, jobVersion) {
+      const {pdf,texts}=work,total=pdf.numPages,all=[];
+      const check=()=>{if(jobVersion!==uploadVersion)throw Error('Tệp đã thay đổi trong lúc xử lý. Hãy bấm biên dịch lại.');};
+      const norm=s=>s.normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');
+      const number=q=>Number(q?.number.match(/\d+/)?.[0]||NaN);
+      function append(sections){
+        for(const section of sections){
+          const prev=all[all.length-1];
+          const last=prev?.questions.at(-1);
+          if(prev&&prev.type===section.type&&(!section.title||norm(prev.title)===norm(section.title))&&number(section.questions[0])>number(last)){
+            prev.questions.push(...section.questions);
+          }else all.push(section);
+        }
+      }
+      async function batch(start,end){
+        check();
+        const label=(start===end?'Trang '+start:'Trang '+start+'–'+end)+' / '+total;
+        showStatus(label+': đang đọc và giải…','info');
+        let parts;
+        try{
+          const targets=Array.from({length:end-start+1},(_,i)=>start+i);
+          const note='Chỉ biên dịch và giải các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Trang bìa hoặc trang chỉ nối tiếp có thể không có câu mới. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
+          parts=[{text:prompt+'\n\n'+note+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
+          for(let page=Math.max(1,start-1);page<=Math.min(total,end+1);page++){
+            check();
+            parts.push({text:(page>=start&&page<=end?'TRANG ĐÍCH ':'TRANG THAM CHIẾU ')+page+' / '+total+'\n'+(texts[page-1]||'(Trang scan: đọc trực tiếp ảnh bên dưới.)')});
+            parts.push(await pdfPagePart(pdf,page));
+          }
+          check();
+          const data=await requestGeminiExam(endpoint,parts,label+' · ');
+          check();
+          if(!Array.isArray(data?.pagesRead)||data.pagesRead.length!==targets.length||targets.some((p,i)=>p!==Number(data.pagesRead[i]))||!Array.isArray(data?.sections)){
+            throw Object.assign(Error('Gemini chưa xác nhận đã đọc đủ các trang yêu cầu.'),{splitPdfBatch:true});
+          }
+          if(Array.isArray(data.unreadablePages)&&data.unreadablePages.length)throw Object.assign(Error('Gemini báo không đọc rõ trang '+data.unreadablePages.join(', ')+'.'),{splitPdfBatch:true});
+          if(data.sections.length){
+            let clean;
+            try{clean=verifyAiExam(data,true).sections;}
+            catch(e){e.splitPdfBatch=true;throw e;}
+            append(clean);
+          }
+        }catch(e){
+          if(e.splitPdfBatch&&start!==end){
+            parts=null;
+            await batch(start,start);await batch(end,end);return;
+          }
+          throw Error(label+': '+(e.name==='AbortError'?'Gemini phản hồi quá lâu.':e.message));
+        }
+      }
+      for(let start=1;start<=total;){
+        // Scanned pages are always the sole target, never just supporting context.
+        const pair=start<total&&texts[start-1].length>=30&&texts[start].length>=30;
+        const end=pair?start+1:start;
+        await batch(start,end);
+        start=end+1;
+      }
+      if(!all.length)throw Error('Đã gửi đủ '+total+' trang nhưng Gemini không tìm được câu hỏi để biên dịch.');
+      return {sections:all};
+    }
+
 
     function showStatus(msg, type) {
       const box = document.getElementById('statusBox');
@@ -1563,12 +1661,12 @@ SOFTWARE.
       return {sections, count};
     }
 
-    function acceptAiExam(data, requireSolutions) {
+    function acceptAiExam(data, requireSolutions, message) {
       const result = verifyAiExam(data, requireSolutions);
       examData = {sections: result.sections};
       switchView('teacher');
       document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
-      showStatus('Đã nhập ' + result.count + ' câu. Thầy kiểm tra với đề gốc, rồi xuất bản Giáo viên hoặc Học sinh ra Word / PDF.', 'success');
+      showStatus(message ? message(result.count) : 'Đã nhập ' + result.count + ' câu. Thầy kiểm tra với đề gốc, rồi xuất bản Giáo viên hoặc Học sinh ra Word / PDF.', 'success');
     }
 
     async function pasteManualAiResult() {
@@ -1621,10 +1719,12 @@ SOFTWARE.
     }
 
     async function compileExam() {
+      if(readingFile){showStatus('Đang đọc tệp. Chờ đến khi trang báo đã nạp rồi bấm biên dịch.','info');return;}
+      const pdfWork=uploadedPdf, jobVersion=uploadVersion;
       const pastedText = document.getElementById('rawTextInput').value.trim();
       const sourceText = [extractedTextFromFile, pastedText].filter(Boolean).join('\n\n');
 
-      if (!sourceText && !uploadedImageBase64 && !(isManualProvider() && uploadedFile)) {
+      if (!sourceText && !uploadedImageBase64 && !pdfWork && !(isManualProvider() && uploadedFile)) {
         showStatus('Vui lòng tải lên tệp đề (PDF/Word/Ảnh) hoặc dán nội dung đề trước khi biên dịch.', 'error');
         return;
       }
@@ -1686,7 +1786,15 @@ QUY TẮC BẮT BUỘC:
 
       try {
         if (!apiKey) {
+          if(pdfWork){showStatus('Nhập khóa Gemini để biên dịch toàn bộ PDF, hoặc chọn ChatGPT / AI khác và đính kèm tệp PDF gốc.','error');return;}
           throw new Error('NO_API_KEY_FALLBACK');
+        }
+        const endpoint=getSelectedApiEndpoint(apiKey);
+        if(pdfWork){
+          const total=pdfWork.pdf.numPages;
+          const result=await compileAllPdf(pdfWork,pastedText,systemPrompt,endpoint,jobVersion);
+          acceptAiExam(result,true,n=>'Đã biên dịch qua '+total+' trang PDF: '+n+' câu. Thầy đối chiếu với đề gốc trước khi xuất Word hoặc PDF.');
+          return;
         }
 
         const parts = [{ text: systemPrompt + "\n\nNỘI DUNG ĐỀ CẦN BIÊN DỊCH:\n" + (sourceText || "Xem hình ảnh đính kèm.") }];
@@ -1699,35 +1807,14 @@ QUY TẮC BẮT BUỘC:
           });
         }
 
-        const endpoint = getSelectedApiEndpoint(apiKey);
-        let response = null;
-
-        for (let attempt = 0; attempt < 3; attempt++) {
-          response = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts }],
-              generationConfig: {
-                temperature: 0.2,
-                responseMimeType: "application/json"
-              }
-            })
-          });
-
-          if (response.status !== 503 || attempt === 2) break;
-          showStatus(`Máy chủ đang quá tải (503), đang tự động thử lại lần ${attempt + 1}/2...`, 'info');
-          await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
-        }
-
-        if (!response || !response.ok) {
-          throw new Error(`HTTP ${response ? response.status : 'ERR'}`);
-        }
-
-        const data = await response.json();
-        const rawJson = data?.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
-        acceptAiExam(readAiExamJson(rawJson), false);
+        const result=await requestGeminiExam(endpoint,parts);
+        if(jobVersion!==uploadVersion)throw Error('Tệp đã thay đổi trong lúc xử lý. Hãy bấm biên dịch lại.');
+        acceptAiExam(result,false);
       } catch (err) {
+        if(pdfWork||jobVersion!==uploadVersion){
+          showStatus('Chưa biên dịch hoàn tất; bản xem trước chưa được thay. '+err.message,'error');
+          return;
+        }
         if (sourceText) {
           examData = fallbackParseTextToExam(sourceText);
           switchView('teacher');
