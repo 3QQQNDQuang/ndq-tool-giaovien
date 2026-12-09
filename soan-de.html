@@ -37,6 +37,8 @@ SOFTWARE.
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
+    #apiKeyControls.hidden, #manualAiPanel [hidden], #manualAiPanel[hidden] { display:none !important; }
+
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       background-color: #f1f5f9;
@@ -350,9 +352,11 @@ SOFTWARE.
 
     <div class="flex flex-wrap items-center gap-2">
       <div class="flex items-center bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs">
-        <span class="text-slate-400 mr-1.5">Máy chủ:</span>
+        <label for="apiProviderSelect" class="text-slate-400 mr-1.5">AI giải đề:</label>
         <select id="apiProviderSelect" onchange="handleProviderChange()"
           class="bg-slate-800 text-white focus:outline-none cursor-pointer">
+          <option value="chatgpt_manual">ChatGPT · sao chép / dán</option>
+          <option value="other_manual">AI khác · sao chép / dán</option>
           <option value="gemini_v1beta" selected>Gemini v1beta (Flash Latest)</option>
           <option value="gemini_v1">Gemini v1 (2.5 Flash)</option>
           <option value="gemini_pro">Gemini v1beta (2.5 Pro)</option>
@@ -363,7 +367,7 @@ SOFTWARE.
       <input id="customEndpointInput" type="text" placeholder="URL máy chủ riêng (https://...)"
         class="hidden bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-white placeholder-slate-500 focus:outline-none text-xs w-52" />
 
-      <div class="flex items-center bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs">
+      <div id="apiKeyControls" class="flex items-center bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs">
         <span class="text-slate-400 mr-1.5">API Key (tự lưu):</span>
         <input id="apiKeyInput" type="password" placeholder="Nhập khóa một lần..."
           class="bg-transparent text-white placeholder-slate-500 focus:outline-none w-36 sm:w-44" />
@@ -490,8 +494,25 @@ SOFTWARE.
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
         </svg>
-        <span>Biên dịch & Giải chi tiết ngay</span>
+        <span id="compileLabel">Biên dịch & Giải chi tiết ngay</span>
       </button>
+
+      <section id="manualAiPanel" hidden class="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2 text-xs text-slate-700">
+        <p id="manualAiInstructions">Không cần API key. Sao chép yêu cầu sang AI, rồi dán kết quả về đây.</p>
+        <a id="manualChatgptLink" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer"
+          class="inline-block text-blue-800 font-semibold underline">Mở ChatGPT ↗</a>
+        <div id="manualPromptWrap" hidden>
+          <label for="manualAiPrompt" class="block font-semibold mb-1">Yêu cầu gửi cho AI</label>
+          <textarea id="manualAiPrompt" rows="4" readonly spellcheck="false"
+            class="w-full border border-blue-200 rounded-lg p-2 bg-white"></textarea>
+          <button type="button" onclick="copyManualAiPrompt()" class="mt-1 px-3 py-2 bg-white border border-blue-300 rounded-lg font-semibold">Sao chép yêu cầu</button>
+          <p id="manualAiAttachment" hidden class="mt-2 font-semibold">Đính kèm lại tệp gốc trong cuộc trò chuyện với AI, nhất là nếu đề có hình hoặc là bản scan.</p>
+        </div>
+        <label for="manualAiResult" class="block font-semibold pt-1">Kết quả AI trả về (JSON)</label>
+        <textarea id="manualAiResult" rows="5" spellcheck="false" placeholder="Dán nguyên kết quả hoặc khối mã JSON AI trả về..."
+          class="w-full border border-blue-200 rounded-lg p-2 bg-white font-mono"></textarea>
+        <button type="button" onclick="importManualAiResult()" class="px-3 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold">Nhập đề và lời giải</button>
+      </section>
 
       <!-- Status Banner -->
       <div id="statusBox" class="hidden rounded-xl p-3 text-xs border"></div>
@@ -832,7 +853,7 @@ SOFTWARE.
         pieces.push(html);
         return '\uE000'+(pieces.length-1)+'\uE001';
       };
-      text = text.replace(/<svg[\s\S]*?<\/svg>/gi, hold);
+      text = text.replace(/<svg[\s\S]*?<\/svg>/gi, svg => hold(safeExamSvg(svg)));
       text = text.replace(/\$\$([\s\S]*?)\$\$|\\\[([\s\S]*?)\\\]|\$([^$\n]+?)\$|\\\(([\s\S]*?)\\\)/g,
         (_,a,b,c,d) => {
           const math=compileInnerMath(a??b??c??d);
@@ -859,10 +880,10 @@ SOFTWARE.
         try {
           return katex.renderToString(s, { throwOnError: false, displayMode: false });
         } catch (e) {
-          return compileBareLatex(s);
+          return compileBareLatex(escapeHtml(s));
         }
       }
-      return compileBareLatex(s);
+      return compileBareLatex(escapeHtml(s));
     }
 
     function compileBareLatex(s) {
@@ -994,7 +1015,7 @@ SOFTWARE.
         sec.questions.forEach((q) => {
           const isMcq = q.options && q.options.length > 0;
           html += `<div class="question-block">`;
-          html += `<div class="question-stem"><strong>${q.number}.</strong> ${renderMathHtml(q.stem)}</div>`;
+          html += `<div class="question-stem"><strong>${escapeHtml(q.number)}.</strong> ${renderMathHtml(q.stem)}</div>`;
 
           if (q.questionSvg && q.questionSvg.trim()) {
             html += `<div class="diagram-wrapper">${q.questionSvg}</div>`;
@@ -1015,7 +1036,7 @@ SOFTWARE.
           if (isTeacher) {
             html += `<div class="solution-box">`;
             if (isMcq && q.correctAnswer) {
-              html += `<div><span class="solution-label">Lời giải: Chọn đáp án ${q.correctAnswer}.</span></div>`;
+              html += `<div><span class="solution-label">Lời giải: Chọn đáp án ${escapeHtml(q.correctAnswer)}.</span></div>`;
               if (q.explanation) {
                 html += `<div>${renderMathHtml(q.explanation)}</div>`;
               }
@@ -1406,7 +1427,15 @@ SOFTWARE.
       const sel = document.getElementById('apiProviderSelect');
       const customInput = document.getElementById('customEndpointInput');
       const provider = sel ? sel.value : 'gemini_v1beta';
+      const manual = isManualProvider(provider);
       writeSavedProvider(provider);
+      document.getElementById('apiKeyControls').classList.toggle('hidden', manual);
+      document.getElementById('manualAiPanel').hidden = !manual;
+      document.getElementById('manualChatgptLink').hidden = provider !== 'chatgpt_manual';
+      document.getElementById('manualAiInstructions').textContent = provider === 'chatgpt_manual'
+        ? 'Không cần API key. Sao chép yêu cầu sang ChatGPT, rồi dán kết quả về đây.'
+        : 'Không cần API key. Sao chép yêu cầu sang Claude, DeepSeek hoặc AI thầy chọn, rồi dán kết quả về đây.';
+      document.getElementById('compileLabel').textContent = manual ? 'Tạo và sao chép yêu cầu' : 'Biên dịch & Giải chi tiết ngay';
       if (customInput) {
         if (provider === 'custom') customInput.classList.remove('hidden');
         else customInput.classList.add('hidden');
@@ -1443,11 +1472,113 @@ SOFTWARE.
       return '';
     }
 
+    function isManualProvider(value = document.getElementById('apiProviderSelect').value) {
+      return value === 'chatgpt_manual' || value === 'other_manual';
+    }
+
+    function readAiExamJson(input) {
+      const raw = input.trim().replace(/^\uFEFF/, '');
+      const fenced = Array.from(raw.matchAll(/```(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)```/gi));
+      const candidates = [raw, ...fenced.map(m => m[1].trim())];
+      for (const candidate of candidates) {
+        try { return JSON.parse(candidate); } catch (e) {}
+      }
+      throw new Error('JSON không hợp lệ hoặc bị cắt. Hãy sao chép nguyên khối JSON đầy đủ từ AI.');
+    }
+
+    function safeExamSvg(value) {
+      if (typeof value !== 'string' || value.length > 150000 || !/^<svg[\s>]/i.test(value.trim())) return '';
+      // Work with XML in an inert document and rebuild only safe static drawing elements.
+      if (/<!DOCTYPE|<!ENTITY/i.test(value)) return '';
+      const ns = 'http://www.w3.org/2000/svg';
+      const src = new DOMParser().parseFromString(value.trim(), 'image/svg+xml').documentElement;
+      if (src.localName !== 'svg') return '';
+      const tags = new Set('svg g line rect circle ellipse polyline polygon path text tspan title desc'.split(' '));
+      const attrs = new Set('viewBox width height preserveAspectRatio x y x1 x2 y1 y2 cx cy r rx ry dx dy d points transform fill stroke stroke-width stroke-dasharray stroke-dashoffset stroke-linejoin stroke-linecap stroke-opacity fill-opacity fill-rule opacity font-size font-family font-weight text-anchor dominant-baseline alignment-baseline'.split(' '));
+      let total = 0;
+      function copy(el, depth) {
+        if (!tags.has(el.localName) || depth > 24 || ++total > 1500) return null;
+        const out = document.createElementNS(ns, el.localName);
+        for (const {name, value} of el.attributes) {
+          const v = value.trim();
+          if (attrs.has(name) && v.length <= 24000 && !/[<>&\\]/.test(v) &&
+              (!['fill','stroke'].includes(name) || /^(?:[a-z]+|#[\da-f]{3,8}|rgba?\([\d.,%\s]+\)|hsla?\([\d.,%\s]+\))$/i.test(v))) {
+            out.setAttribute(name, v);
+          }
+        }
+        for (const node of el.childNodes) {
+          if (node.nodeType === 3 && ['text','tspan','title','desc'].includes(el.localName)) out.append(document.createTextNode(node.nodeValue));
+          else if (node.nodeType === 1) {
+            const child = copy(node, depth + 1);
+            if (child) out.append(child);
+          }
+        }
+        return out;
+      }
+      const clean = copy(src, 0);
+      return clean ? new XMLSerializer().serializeToString(clean) : '';
+    }
+
+    function verifyAiExam(data, requireSolutions) {
+      if (!data || !Array.isArray(data.sections) || !data.sections.length) throw new Error('Thiếu danh sách các phần (sections).');
+      const str = x => typeof x === 'string' ? x.trim() : typeof x === 'number' ? String(x) : '';
+      let count = 0;
+      const sections = data.sections.map((sec, i) => {
+        if (!Array.isArray(sec?.questions) || !sec.questions.length) throw new Error('Phần ' + (i + 1) + ' không có câu hỏi.');
+        return { title: str(sec.title), type: ['mcq','written','mixed'].includes(sec.type) ? sec.type : 'mixed',
+          questions: sec.questions.map((q, j) => {
+            const number = str(q?.number), stem = str(q?.stem), explanation = str(q?.explanation);
+            const where = 'Phần ' + (i + 1) + ', câu thứ ' + (j + 1);
+            if (!number || !stem) throw new Error(where + ' thiếu số câu hoặc nội dung.');
+            if (requireSolutions && !explanation) throw new Error(where + ' thiếu lời giải chi tiết.');
+            if (q.options != null && (!Array.isArray(q.options) || q.options.some(x => !str(x)))) throw new Error(where + ' có phương án không hợp lệ.');
+            const options = (q.options || []).map(str);
+            const answer = str(q.correctAnswer);
+            const correctAnswer = options.length ? answer.match(/^([A-D])(?:[.)])?$/i)?.[1].toUpperCase() || '' : answer;
+            if (requireSolutions && options.length && (!correctAnswer || 'ABCD'.indexOf(correctAnswer) >= options.length))
+              throw new Error(where + ' thiếu đáp án A/B/C/D hợp lệ.');
+            count++;
+            return {number, stem, options, correctAnswer, explanation,
+              questionSvg: safeExamSvg(q.questionSvg), solutionSvg: safeExamSvg(q.solutionSvg)};
+          }) };
+      });
+      return {sections, count};
+    }
+
+    function acceptAiExam(data, requireSolutions) {
+      const result = verifyAiExam(data, requireSolutions);
+      examData = {sections: result.sections};
+      switchView('teacher');
+      document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
+      showStatus('Đã nhập ' + result.count + ' câu. Thầy kiểm tra với đề gốc, rồi xuất bản Giáo viên hoặc Học sinh ra Word / PDF.', 'success');
+    }
+
+    function importManualAiResult() {
+      try {
+        acceptAiExam(readAiExamJson(document.getElementById('manualAiResult').value), true);
+      } catch (err) {
+        showStatus('Chưa nhập được đề: ' + err.message, 'error');
+      }
+    }
+
+    async function copyManualAiPrompt() {
+      const field = document.getElementById('manualAiPrompt');
+      if (!field.value) return;
+      let copied = false;
+      try { await navigator.clipboard.writeText(field.value); copied = true; }
+      catch (e) {
+        field.focus(); field.select();
+        try { copied = document.execCommand('copy'); } catch (e) {}
+      }
+      showStatus(copied ? 'Đã sao chép. Dán yêu cầu sang AI đã chọn, rồi dán JSON kết quả về đây.'
+        : 'Hãy nhấn giữ hoặc chọn toàn bộ nội dung trong ô yêu cầu để sao chép.', 'info');
+    }
+
     async function compileExam() {
       const pastedText = document.getElementById('rawTextInput').value.trim();
       const sourceText = [extractedTextFromFile, pastedText].filter(Boolean).join('\n\n');
 
-      if (!sourceText && !uploadedImageBase64) {
+      if (!sourceText && !uploadedImageBase64 && !(isManualProvider() && uploadedFile)) {
         showStatus('Vui lòng tải lên tệp đề (PDF/Word/Ảnh) hoặc dán nội dung đề trước khi biên dịch.', 'error');
         return;
       }
@@ -1471,7 +1602,8 @@ QUY TẮC BẮT BUỘC:
 5. Không dùng lệnh \\wideparen, hãy dùng \\overset{\\frown}{AB} cho ký hiệu cung tròn; dùng \\widehat{AOB} cho góc.
 6. Các biểu thức chứa phân số phức tạp, phân số có căn thức hoặc chuỗi biến đổi nhiều bước phải viết tách riêng trên một dòng bằng cặp dấu $$...$$ thay vì đặt chung dòng với chữ; chỉ giữ inline $...$ cho phân số đơn giản hoặc biến số ngắn.
 7. ${drawDiagrams ? 'Với các bài hình học hoặc vật lý cần hình vẽ minh họa để giải, hãy tạo mã <svg> đầy đủ điểm, ký hiệu vuông góc, bằng nhau, đường phụ nét đứt trong trường "solutionSvg".' : 'Để trống "solutionSvg" nếu không cần thiết.'}
-8. Trả về DUY NHẤT JSON hợp lệ theo cấu trúc:
+8. Với trắc nghiệm một đáp án, correctAnswer là một chữ A/B/C/D. Với đúng–sai, giữ đủ từng mệnh đề trong stem, đặt options là [], và giải riêng từng ý; với trả lời ngắn và tự luận, cũng đặt options là []. Không được tự bịa nội dung không đọc được. Nếu thiếu tệp hay trang không đọc được, báo rõ và yêu cầu người dùng bổ sung, không trả đề giả.
+9. Trả về DUY NHẤT JSON hợp lệ theo cấu trúc:
 {
   "sections": [
     {
@@ -1491,6 +1623,18 @@ QUY TẮC BẮT BUỘC:
     }
   ]
 }`;
+
+      if (isManualProvider()) {
+        const field = document.getElementById('manualAiPrompt');
+        const attachment = uploadedFile ? '\nTệp gốc cần được đính kèm trong cuộc trò chuyện này. Ưu tiên nội dung và hình vẽ trong tệp gốc nếu khác văn bản trích xuất bên dưới.' : '';
+        field.value = systemPrompt + attachment + '\n\nNỘI DUNG ĐỀ VÀ GHI CHÚ:\n' +
+          (sourceText || 'Đọc đề trong tệp đính kèm.') + '\n\nHãy trả đủ tất cả các câu và không viết thêm ngoài JSON.';
+        document.getElementById('manualPromptWrap').hidden = false;
+        document.getElementById('manualAiAttachment').hidden = !uploadedFile;
+        try { await copyManualAiPrompt(); }
+        finally { btn.disabled = false; btn.classList.remove('opacity-70'); }
+        return;
+      }
 
       const apiKey = getEffectiveApiKey();
 
@@ -1535,25 +1679,16 @@ QUY TẮC BẮT BUỘC:
         }
 
         const data = await response.json();
-        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const parsed = JSON.parse(rawJson);
-
-        if (parsed && Array.isArray(parsed.sections) && parsed.sections.length > 0) {
-          examData = parsed;
-          switchView('teacher');
-          document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
-          showStatus('Biên dịch thành công! Thầy có thể xem trước Bản Giáo Viên / Học Sinh và xuất file Word hoặc PDF.', 'success');
-        } else {
-          throw new Error('INVALID_STRUCTURE');
-        }
+        const rawJson = data?.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
+        acceptAiExam(readAiExamJson(rawJson), false);
       } catch (err) {
         if (sourceText) {
           examData = fallbackParseTextToExam(sourceText);
           switchView('teacher');
           document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
-          showStatus('Đã cấu trúc hóa đề từ văn bản (Chế độ ngoại tuyến hoặc máy chủ đang bận — thử đổi máy chủ ở góc trên hoặc bấm lại).', 'success');
+          showStatus('Mới định dạng đề từ văn bản, chưa có lời giải AI. Thầy có thể chọn ChatGPT hoặc AI khác ở mục AI giải đề để tiếp tục.', 'info');
         } else {
-          showStatus('Lỗi gọi máy chủ (' + err.message + '). Thầy có thể đổi máy chủ ở thanh trên hoặc thử lại sau vài giây.', 'error');
+          showStatus('Chưa nhận được lời giải (' + err.message + '). Thầy có thể thử lại hoặc chọn ChatGPT / AI khác ở mục AI giải đề.', 'error');
         }
       } finally {
         btn.disabled = false;
