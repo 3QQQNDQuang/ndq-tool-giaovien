@@ -37,7 +37,7 @@ body{margin:0;background:#f1f5fb;color:var(--ink);font:16px/1.5 system-ui,"Segoe
 header{background:var(--deep);color:white} .wrap{width:min(1140px,calc(100% - 40px));margin:auto}
 .brand{display:flex;align-items:center;gap:12px;padding:14px 0;font-weight:720;letter-spacing:.018em}
 .mark{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;background:#2b5d9b;font-size:20px}
-.nav-home{margin-left:auto;color:white;font-size:.875rem;text-underline-offset:3px}main{padding:28px 0 48px} .hero{background:radial-gradient(ellipse at top right,#d7e9ff,transparent 56%),#e9f2fe;border:1px solid #cfdef1;border-radius:22px;padding:28px 32px;margin-bottom:20px}
+main{padding:28px 0 48px} .hero{background:radial-gradient(ellipse at top right,#d7e9ff,transparent 56%),#e9f2fe;border:1px solid #cfdef1;border-radius:22px;padding:28px 32px;margin-bottom:20px}
 h1,h2,h3,p{margin-top:0} h1{font-size:clamp(2rem,5.3vw,3.45rem);letter-spacing:-.047em;line-height:1.08;margin-bottom:9px}
 .hero p{color:var(--muted);margin:0}.panel{border:1px solid var(--line);border-radius:18px;background:white;padding:22px;margin-bottom:16px;box-shadow:0 3px 12px #2a4d7410}
 .panel h2{font-size:1.23rem;margin:0 0 12px}.topline{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.topline h2{margin:0}
@@ -60,6 +60,8 @@ small,.muted{color:var(--muted);font-size:.875rem}.rowhead,.row{display:grid;gri
 #providerField{max-width:390px;margin-top:13px}#externalPanel{margin-top:13px;padding:13px;border:1px solid #d5e1ef;border-radius:11px;background:#f6f9ff}
 #externalPanel textarea{font:13px/1.5 ui-monospace,monospace;min-height:100px}
 .external-link{font-weight:700;color:var(--blue);padding:8px 5px}
+.preset-bar select{flex:1 1 300px;max-width:460px;margin:0}
+#pasteExternal{min-height:44px}
 summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}details p{margin:8px 0}.key{margin-top:12px;max-width:340px} .previewHost{margin-top:12px;background:#e7eef8;border:1px solid #d8e1ef;border-radius:12px;padding:13px;min-width:0}
 .doc{background:white;max-width:210mm;margin:auto;padding:clamp(18px,4vw,48px);color:#111;font:13pt/1.31 "Times New Roman",serif;overflow-wrap:anywhere}
 .doc h2{text-align:center;font-size:16pt;margin:0 0 5px}.doc p{margin:3px 0}.doc .meta{text-align:center}.doc .section-title{margin:12px 0 6px;font-weight:700}.question-block{margin-bottom:8px}.question-stem{margin-bottom:3px}.options-grid-1{padding-left:14px}.solution-box{border-left:2px solid #5d789c;margin:5px 0 8px;padding:3px 8px;background:#f5f8fc}.solution-label{font-weight:700}
@@ -69,6 +71,8 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 @media(max-width:590px){.wrap{width:calc(100% - 22px)}.hero{padding:21px 17px}.panel{padding:14px}.fieldgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.row,#rows[data-mode=quick] .row{grid-template-columns:repeat(2,minmax(0,1fr))}.doc{font-size:12pt}.previewHost{padding:5px}main{padding-top:14px}}
 @page{size:A4 portrait;margin:17mm 17mm 17mm 19mm}
 @media print{body>*:not(#printExam){display:none!important}body{background:white;margin:0}#printExam{display:block!important;max-width:none;margin:0;padding:0;font-size:12pt}.question-stem,.section-title{break-after:avoid}.student-line,.math-display-line{break-inside:avoid}.solution-box{background:white}}
+.nav-home{margin-left:auto;color:white;font-size:.875rem;text-underline-offset:3px}
+.nav-home:hover{background:#305783}
 </style>
 </head>
 <body>
@@ -96,9 +100,20 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 <div id="pastePlan" role="status" aria-live="polite" hidden></div>
 </div>
 <div id="rowPanel">
+<div class="toolbar preset-bar">
+<label for="rowPreset">Mẫu cấu trúc</label>
+<select id="rowPreset" aria-describedby="presetHint">
+<option value="">Chọn mẫu…</option>
+<option value="18-4-6">18–4–6 · 18 TN, 4 đúng/sai, 6 trả lời ngắn</option>
+<option value="12-4-6">12–4–6 · 12 TN, 4 đúng/sai, 6 trả lời ngắn</option>
+<option value="essay">Tự luận · mặc định 5 câu</option>
+<option value="12-essay">12 – Tự luận · 12 TN + mặc định 4 câu tự luận</option>
+</select>
+</div>
+<p id="presetHint" class="muted" style="margin:5px 0 12px">Mẫu thay các dòng hiện tại. Sau khi chọn, thầy có thể sửa số câu, điểm và chủ đề theo ý mình.</p>
 <div id="head" class="rowhead"><span class="matrix-only">Chủ đề</span><span>Dạng câu</span><span class="matrix-only">Mức độ</span><span>Số câu</span><span>Điểm/câu</span><span></span></div>
 <div id="rows"></div>
-<div class="actions"><button id="add">Thêm dòng</button><button id="preset">Mẫu 18–4–6</button><span class="spacer"></span><output id="total" class="total"></output></div>
+<div class="actions"><button id="add">Thêm dòng</button><span class="spacer"></span><output id="total" class="total"></output></div>
 <p class="muted" style="margin:8px 0 0">Một câu đúng/sai gồm 4 ý. Điểm/câu là điểm của cả câu. Để 0 nếu không cần in điểm của dòng đó.</p>
 </div>
 </section>
@@ -115,7 +130,12 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 <p class="muted" id="providerHelp">Không cần khóa API. Sao chép yêu cầu sang ChatGPT rồi dán kết quả về đây; trang sẽ kiểm tra cấu trúc và xuất tệp.</p>
 <div class="actions"><button class="primary" id="copyRequest">Tạo và sao chép yêu cầu</button><a class="external-link" id="openChatGPT" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Mở ChatGPT</a></div>
 <div id="promptBox" hidden><label>Yêu cầu để dán vào AI<textarea id="externalPrompt" spellcheck="false" readonly></textarea></label></div>
-<label style="margin-top:10px">Kết quả AI trả về<textarea id="externalResult" spellcheck="false" placeholder="Dán nguyên khối JSON do AI trả về."></textarea></label>
+<div class="toolbar" style="margin-top:10px;justify-content:space-between">
+<label for="externalResult">Kết quả AI trả về</label>
+<button id="pasteExternal" type="button">Dán kết quả JSON</button>
+</div>
+<textarea id="externalResult" aria-describedby="externalPasteStatus" spellcheck="false" placeholder="Dán nguyên khối JSON do AI trả về."></textarea>
+<p id="externalPasteStatus" role="status" class="muted" style="margin:6px 0 0" hidden></p>
 <div class="actions"><button id="importResult">Nhập đề và lời giải</button></div>
 </div>
 <div class="actions"><button id="demo">Dùng đề mẫu Toán 9</button></div>
@@ -714,7 +734,18 @@ $('pasteText').addEventListener('input',()=>{cachedPlan=null;$('pastePlan').hidd
 $('parsePaste').onclick=inspectStructure;
 $('pasteSample').onclick=()=>{if($('pasteText').value.trim()&&!window.confirm('Thay nội dung đang dán bằng mẫu Toán 9?'))return;$('pasteText').value=structureSample;if(!$('subject').value.trim())$('subject').value='Toán';if(!$('grade').value.trim())$('grade').value='Lớp 9';cachedPlan=null;changed();inspectStructure();};
 $('add').onclick=()=>{if($('rows').children.length<30){row();changed();}};
-$('preset').onclick=()=>{setMode('quick');replaceRows([{type:'mcq',n:18,points:.25},{type:'tf',n:4,points:1},{type:'short',n:6,points:.25}]);};
+const ROW_PRESETS={
+ '18-4-6':[{type:'mcq',n:18,points:.25},{type:'tf',n:4,points:1},{type:'short',n:6,points:.25}],
+ '12-4-6':[{type:'mcq',n:12,points:.25},{type:'tf',n:4,points:1},{type:'short',n:6,points:.5}],
+ 'essay':[{type:'essay',n:5,points:2}],
+ '12-essay':[{type:'mcq',n:12,points:.25},{type:'essay',n:4,points:1.75}]
+};
+$('rowPreset').onchange=()=>{
+ const template=ROW_PRESETS[$('rowPreset').value];
+ if(!template)return;
+ replaceRows(template); // Stay in the current mode, including custom matrix.
+ $('rowPreset').value='';
+};
 $('rows').addEventListener('input',changed);for(const k of ['title','subject','grade','scope','mins','book','notes','detail'])$(k).addEventListener('input',changed);
 $('lines').onchange=paint;$('generate').onclick=generate;$('cancel').onclick=()=>aborter?.abort('user');$('demo').onclick=demo;
 $('apply').onclick=()=>{
@@ -765,6 +796,24 @@ async function copyExternalRequest(){
   catch{$('externalPrompt').focus();$('externalPrompt').select();stat('Yêu cầu đã hiện trong ô. Thầy sao chép ô này rồi dán sang AI.');}
  }catch(e){stat(e.message,true);}
 }
+function externalPasteStatus(message){
+ const status=$('externalPasteStatus');status.textContent=message;status.hidden=!message;
+}
+async function pasteExternalResult(){
+ const field=$('externalResult'), button=$('pasteExternal');
+ if(button.disabled)return;
+ button.disabled=true;externalPasteStatus('');
+ try{
+  if(!navigator.clipboard?.readText)throw Error('CLIPBOARD_UNAVAILABLE');
+  const value=await navigator.clipboard.readText();
+  if(!value.trim()){externalPasteStatus('Chưa có nội dung để dán. Thầy hãy sao chép kết quả JSON từ AI trước.');return;}
+  field.value=value;field.scrollTop=0;
+  externalPasteStatus('Đã dán kết quả. Bấm “Nhập đề và lời giải” để kiểm tra và mở đề.');
+ }catch{
+  field.focus({preventScroll:true});if(field.value)field.select();
+  externalPasteStatus('Không dán tự động được. Thầy nhấn giữ trong ô kết quả rồi chọn Dán (máy tính: Ctrl+V hoặc ⌘V).');
+ }finally{button.disabled=false;}
+}
 function readExternalResult(text){
  if(!text.trim())throw Error('Dán kết quả JSON của AI trước khi nhập đề.');
  if(text.length>600000)throw Error('Kết quả quá dài. Hãy chia thành những đề nhỏ hơn.');
@@ -803,6 +852,7 @@ function importExternal(){
  }catch(e){stat(e.message,true);}
 }
 $('provider').onchange=selectProvider;$('copyRequest').onclick=copyExternalRequest;$('importResult').onclick=importExternal;
+$('pasteExternal').onclick=pasteExternalResult;$('externalResult').oninput=()=>externalPasteStatus('');
 selectProvider();
 setMode('quick');replaceRows([{type:'mcq',n:4,points:.5},{type:'short',n:2,points:1},{type:'essay',n:2,points:3}]);
 </script>
