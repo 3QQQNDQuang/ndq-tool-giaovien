@@ -450,14 +450,19 @@ SOFTWARE.
         </label>
 
         <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-          <input id="optStudentAnswerSheet" type="checkbox" checked class="rounded text-blue-600" />
-          <span>Chèn bảng điền đáp án & dòng kẻ bản Học sinh</span>
+          <input id="optStudentAnswerSheet" type="checkbox" checked onchange="renderPreview()" class="rounded text-blue-600" />
+          <span>Chèn bảng điền đáp án trắc nghiệm (bản học sinh)</span>
+        </label>
+
+        <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input id="optStudentWritingLines" type="checkbox" checked onchange="renderPreview()" class="rounded text-blue-600" />
+          <span>Chèn dòng kẻ làm bài (bản học sinh)</span>
         </label>
 
         <div class="flex items-center justify-between gap-2 pt-1 text-xs">
           <label for="studentLineCount" class="font-medium text-slate-700">Số dòng kẻ cho học sinh:</label>
           <select id="studentLineCount" onchange="renderPreview()"
-            class="border border-slate-300 rounded-lg px-2.5 py-1 bg-white text-slate-800 font-medium">
+            class="border border-slate-300 rounded-lg px-2.5 py-1 bg-white text-slate-800 font-medium disabled:opacity-50">
             <option value="4">4 dòng</option>
             <option value="6" selected>6 dòng</option>
             <option value="8">8 dòng</option>
@@ -508,9 +513,15 @@ SOFTWARE.
           <button type="button" onclick="copyManualAiPrompt()" class="mt-1 px-3 py-2 bg-white border border-blue-300 rounded-lg font-semibold">Sao chép yêu cầu</button>
           <p id="manualAiAttachment" hidden class="mt-2 font-semibold">Đính kèm lại tệp gốc trong cuộc trò chuyện với AI, nhất là nếu đề có hình hoặc là bản scan.</p>
         </div>
-        <label for="manualAiResult" class="block font-semibold pt-1">Kết quả AI trả về (JSON)</label>
-        <textarea id="manualAiResult" rows="5" spellcheck="false" placeholder="Dán nguyên kết quả hoặc khối mã JSON AI trả về..."
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label for="manualAiResult" class="font-semibold">Kết quả AI trả về (JSON)</label>
+          <button id="pasteManualAiBtn" type="button" onclick="pasteManualAiResult()"
+            class="min-h-[44px] px-3 py-2 bg-white border border-blue-300 rounded-lg text-blue-900 font-semibold">Dán kết quả JSON</button>
+        </div>
+        <textarea id="manualAiResult" rows="5" spellcheck="false" aria-describedby="manualAiPasteStatus" placeholder="Dán nguyên kết quả hoặc khối mã JSON AI trả về..."
+          oninput="document.getElementById('manualAiPasteStatus').textContent = ''"
           class="w-full border border-blue-200 rounded-lg p-2 bg-white font-mono"></textarea>
+        <p id="manualAiPasteStatus" role="status" class="empty:hidden text-blue-900"></p>
         <button type="button" onclick="importManualAiResult()" class="px-3 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold">Nhập đề và lời giải</button>
       </section>
 
@@ -947,6 +958,7 @@ SOFTWARE.
     }
 
     function renderPreview() {
+      document.getElementById('studentLineCount').disabled = !document.getElementById('optStudentWritingLines').checked;
       const a4El = document.getElementById('a4Preview');
       const editorEl = document.getElementById('visualEditorContainer');
 
@@ -965,7 +977,8 @@ SOFTWARE.
 
     function buildExamHtml(mode) {
       const isTeacher = mode === 'teacher';
-      const showStudentExtras = document.getElementById('optStudentAnswerSheet').checked;
+      const showStudentAnswerSheet = document.getElementById('optStudentAnswerSheet').checked;
+      const showStudentWritingLines = document.getElementById('optStudentWritingLines').checked;
       let html = '';
 
       if (isTeacher) {
@@ -987,7 +1000,7 @@ SOFTWARE.
               '</tr></table>';
           }
         }
-      } else if (showStudentExtras) {
+      } else if (showStudentAnswerSheet) {
         const mcqItems = [];
         examData.sections.forEach(sec => {
           sec.questions.forEach(q => {
@@ -1048,7 +1061,7 @@ SOFTWARE.
               html += `<div class="diagram-wrapper">${q.solutionSvg}</div>`;
             }
             html += `</div>`;
-          } else if (!isMcq && showStudentExtras) {
+          } else if (!isMcq && showStudentWritingLines) {
             html += buildStudentLinesHtml();
           }
 
@@ -1551,6 +1564,32 @@ SOFTWARE.
       switchView('teacher');
       document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
       showStatus('Đã nhập ' + result.count + ' câu. Thầy kiểm tra với đề gốc, rồi xuất bản Giáo viên hoặc Học sinh ra Word / PDF.', 'success');
+    }
+
+    async function pasteManualAiResult() {
+      const field = document.getElementById('manualAiResult');
+      const status = document.getElementById('manualAiPasteStatus');
+      const button = document.getElementById('pasteManualAiBtn');
+      if (button.disabled) return;
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        if (!navigator.clipboard?.readText) throw new Error('CLIPBOARD_UNAVAILABLE');
+        const value = await navigator.clipboard.readText();
+        if (!value.trim()) {
+          status.textContent = 'Chưa có văn bản để dán. Thầy sao chép kết quả JSON từ AI trước nhé.';
+          return;
+        }
+        field.value = value;
+        field.scrollTop = 0;
+        status.textContent = 'Đã dán kết quả. Bấm “Nhập đề và lời giải” để kiểm tra và mở đề.';
+      } catch (err) {
+        field.focus({preventScroll:true});
+        if (field.value) field.select();
+        status.textContent = 'Không dán tự động được. Thầy nhấn giữ trong ô kết quả rồi chọn Dán (máy tính: Ctrl+V hoặc ⌘V).';
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function importManualAiResult() {
