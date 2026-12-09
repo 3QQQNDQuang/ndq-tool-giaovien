@@ -356,11 +356,14 @@ SOFTWARE.
         <label for="apiProviderSelect" class="text-slate-400 mr-1.5">AI giải đề:</label>
         <select id="apiProviderSelect" onchange="handleProviderChange()"
           class="bg-slate-800 text-white focus:outline-none cursor-pointer">
-          <option value="chatgpt_manual">ChatGPT · sao chép / dán</option>
-          <option value="other_manual">AI khác · sao chép / dán</option>
-          <option value="gemini_v1beta" selected>Gemini v1beta (Flash Latest)</option>
-          <option value="gemini_v1">Gemini v1 (2.5 Flash)</option>
-          <option value="gemini_pro">Gemini v1beta (2.5 Pro)</option>
+          <optgroup label="Gemini · có gói miễn phí, cần API key">
+            <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite</option>
+            <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+          </optgroup>
+          <optgroup label="Không cần API key">
+            <option value="chatgpt_manual">ChatGPT · sao chép / dán</option>
+            <option value="other_manual">AI khác · sao chép / dán</option>
+          </optgroup>
           <option value="custom">Máy chủ riêng / Proxy</option>
         </select>
       </div>
@@ -665,6 +668,8 @@ SOFTWARE.
     const API_KEY_STORAGE_KEY = 'ndq_exam_compiler_gemini_api_key';
     const API_PROVIDER_STORAGE_KEY = 'ndq_exam_compiler_api_provider';
     const CUSTOM_ENDPOINT_STORAGE_KEY = 'ndq_exam_compiler_custom_endpoint';
+    const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+    const GEMINI_MODELS = new Set([DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash']);
 
     if (window.pdfjsLib) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -1376,7 +1381,9 @@ SOFTWARE.
         const controller=new AbortController();
         const timer=setTimeout(()=>controller.abort(),120000);
         try {
-          response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+          const headers={'Content-Type':'application/json'};
+          if(endpoint.apiKey) headers['x-goog-api-key']=endpoint.apiKey;
+          response=await fetch(endpoint.url,{method:'POST',headers,signal:controller.signal,
             body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0.2,responseMimeType:'application/json'}})});
           if(response.ok){
             const data=await response.json();
@@ -1389,10 +1396,16 @@ SOFTWARE.
           }
         }finally{clearTimeout(timer);}
         if(![429,502,503,504].includes(response.status)||attempt===2)break;
-        showStatus(phase+'Gemini đang bận (HTTP '+response.status+'). Đang thử lại '+(attempt+1)+'/2…','info');
+        const reason=response.status===429?'Gemini đang giới hạn lượt gọi':'Gemini đang bận';
+        showStatus(phase+reason+' (HTTP '+response.status+'). Đang thử lại '+(attempt+1)+'/2…','info');
         await new Promise(r=>setTimeout(r,1200*(attempt+1)));
       }
-      throw Error('Gemini báo HTTP '+(response?.status??'lỗi kết nối')+'.');
+      const status=response?.status;
+      if(status===429) throw Error('Gemini báo giới hạn lượt gọi hoặc hạn mức của dự án (HTTP 429). Thầy xem Rate Limits trong Google AI Studio, chờ hạn mức mở lại hoặc dùng ChatGPT / AI khác.');
+      if(status===401||status===403) throw Error('Gemini không cấp quyền (HTTP '+status+'). Thầy kiểm tra API key và quyền dùng mẫu đã chọn trong Google AI Studio.');
+      if(status===404) throw Error('Không tìm thấy mẫu Gemini hoặc điểm kết nối đã chọn (HTTP 404). Thầy kiểm tra mục AI giải đề.');
+      if([502,503,504].includes(status)) throw Error('Gemini tạm thời chưa phản hồi (HTTP '+status+'). Thầy có thể thử lại sau hoặc tự chọn mẫu khác.');
+      throw Error('Gemini báo HTTP '+(status??'lỗi kết nối')+'.');
     }
 
     async function readPdfForExam(file) {
@@ -1509,17 +1522,24 @@ SOFTWARE.
       } catch (e) {}
     }
 
+    function normalizeProvider(value) {
+      if (value === 'gemini_pro') return 'gemini-3.8-flash';
+      if (GEMINI_MODELS.has(value) || ['chatgpt_manual','other_manual','custom'].includes(value)) return value;
+      // Map the old Flash choices (and an empty or unknown saved value) to Flash-Lite.
+      return DEFAULT_GEMINI_MODEL;
+    }
+
     function readSavedProvider() {
       try {
-        return (localStorage.getItem(API_PROVIDER_STORAGE_KEY) || 'gemini_v1beta').trim();
+        return normalizeProvider((localStorage.getItem(API_PROVIDER_STORAGE_KEY) || '').trim());
       } catch (e) {
-        return 'gemini_v1beta';
+        return DEFAULT_GEMINI_MODEL;
       }
     }
 
     function writeSavedProvider(val) {
       try {
-        localStorage.setItem(API_PROVIDER_STORAGE_KEY, (val || 'gemini_v1beta').trim());
+        localStorage.setItem(API_PROVIDER_STORAGE_KEY, normalizeProvider(val));
       } catch (e) {}
     }
 
@@ -1542,7 +1562,7 @@ SOFTWARE.
     function handleProviderChange() {
       const sel = document.getElementById('apiProviderSelect');
       const customInput = document.getElementById('customEndpointInput');
-      const provider = sel ? sel.value : 'gemini_v1beta';
+      const provider = normalizeProvider(sel?.value);
       const manual = isManualProvider(provider);
       writeSavedProvider(provider);
       document.getElementById('apiKeyControls').classList.toggle('hidden', manual);
@@ -1558,21 +1578,17 @@ SOFTWARE.
       }
     }
 
-    function getSelectedApiEndpoint(apiKey) {
-      const provider = document.getElementById('apiProviderSelect')?.value || 'gemini_v1beta';
-      const customUrl = (document.getElementById('customEndpointInput')?.value || '').trim();
-
-      if (provider === 'custom' && customUrl) {
+    function getSelectedApiTarget(apiKey) {
+      const provider = normalizeProvider(document.getElementById('apiProviderSelect')?.value);
+      if (provider === 'custom') {
+        const customUrl = (document.getElementById('customEndpointInput')?.value || '').trim();
+        if (!customUrl) throw Error('Nhập URL máy chủ riêng hoặc chọn một mẫu Gemini ở mục AI giải đề.');
         const sep = customUrl.includes('?') ? '&' : '?';
-        return `${customUrl}${sep}key=${encodeURIComponent(apiKey)}`;
+        // Preserve the existing proxy contract.
+        return {url: `${customUrl}${sep}key=${encodeURIComponent(apiKey)}`};
       }
-      if (provider === 'gemini_v1') {
-        return `https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      }
-      if (provider === 'gemini_pro') {
-        return `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${encodeURIComponent(apiKey)}`;
-      }
-      return `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const model = GEMINI_MODELS.has(provider) ? provider : DEFAULT_GEMINI_MODEL;
+      return {url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, apiKey};
     }
 
     function getEffectiveApiKey() {
@@ -1789,7 +1805,7 @@ QUY TẮC BẮT BUỘC:
           if(pdfWork){showStatus('Nhập khóa Gemini để biên dịch toàn bộ PDF, hoặc chọn ChatGPT / AI khác và đính kèm tệp PDF gốc.','error');return;}
           throw new Error('NO_API_KEY_FALLBACK');
         }
-        const endpoint=getSelectedApiEndpoint(apiKey);
+        const endpoint=getSelectedApiTarget(apiKey);
         if(pdfWork){
           const total=pdfWork.pdf.numPages;
           const result=await compileAllPdf(pdfWork,pastedText,systemPrompt,endpoint,jobVersion);
@@ -1811,7 +1827,7 @@ QUY TẮC BẮT BUỘC:
         if(jobVersion!==uploadVersion)throw Error('Tệp đã thay đổi trong lúc xử lý. Hãy bấm biên dịch lại.');
         acceptAiExam(result,false);
       } catch (err) {
-        if(pdfWork||jobVersion!==uploadVersion){
+        if(pdfWork||jobVersion!==uploadVersion||apiKey){
           showStatus('Chưa biên dịch hoàn tất; bản xem trước chưa được thay. '+err.message,'error');
           return;
         }
