@@ -789,6 +789,7 @@ function createExternalSpec(){
    'Đọc cấu trúc nguyên văn. Tạo plan theo thứ tự: mỗi Câu/Bài hoặc nhóm số lượng chung là một dòng; giữ nguyên nhãn, tên phần và số lượng. points là điểm mỗi câu hoặc 0 nếu không nêu. parts chứa các nhãn ý nhỏ như ["a","b"]. Mỗi dòng plan có một mảng câu hỏi tương ứng trong groups.',
   'mcq: options gồm đúng 4 lựa chọn không kèm nhãn; answer chỉ là A/B/C/D. tf: options đúng 4 mệnh đề, answer theo mẫu Đ,S,Đ,S. short và essay: options là mảng rỗng. Đáp án và lời giải không xuất hiện trong stem.',
   'Nếu tự luận có các ý nhỏ, trong stem đặt a), b), c) đúng thứ tự, mỗi ý xuống dòng bằng ký tự JSON \\n. Không tự thêm số Câu vào stem. Dùng $...$ hoặc $$...$$ cho công thức LaTeX và thoát dấu gạch ngược theo JSON.',
+  'Trong chuỗi JSON, mỗi dấu gạch ngược của LaTeX phải được ghi thành hai dấu. Ví dụ đúng: '+JSON.stringify({stem:'Tính $'+String.fromCharCode(92)+'frac{1}{2}$.'})+'. Không ngắt khối JSON giữa chừng.',
   cfg.detail?'explanation giải chi tiết từng bước, và từng ý nếu có.':'explanation là chuỗi rỗng.',
   'Chỉ trả về một đối tượng JSON hợp lệ, không có lời dẫn. Mẫu hình dạng (không sao chép ví dụ):',
   format,'CẤU HÌNH:',JSON.stringify(specification,null,2)
@@ -835,17 +836,50 @@ async function pasteExternalResult(){
   externalPasteStatus('Không dán tự động được. Thầy nhấn giữ trong ô kết quả rồi chọn Dán (máy tính: Ctrl+V hoặc ⌘V).');
  }finally{button.disabled=false;}
 }
+// Restore missing JSON escapes on LaTeX within string values. Never synthesize missing JSON.
+function repairExternalLatex(text){
+ const parts=[];let quoted=false,math='';
+ const known=/^(?:frac|flat|fbox|fcolorbox|forall|footnotesize|footnotemark|frown|rightarrow|rightharpoonup|rightharpoondown|right|rangle|rbrace|rceil|rfloor|rvert|rVert|rrbracket|rho|rule|rm|rgroup|relax|raisebox|ref|renewcommand|neq|ne|not|notin|neg|nabla|ni|nexists|nleq|ngeq|nsubseteq|nsupseteq|nrightarrow|newcommand|normalsize|nobreak|beta|bar|binom|big|bigg|bigl|bigr|biggl|biggr|bigcup|bigcap|bigoplus|bigotimes|boxed|boldsymbol|bm|begin|backslash|because|bullet|bf|bot|bmod|theta|text|textbf|textit|textrm|textsf|texttt|textnormal|textstyle|textcolor|tfrac|times|tan|tanh|to|top|tag|tilde|tiny|triangle|triangleleft|triangleright|underline|underbrace|underset|unicode|uparrow|updownarrow|uplus)$/;
+ function delimiter(d){
+  if(d==='$'||d==='$$'){if(!math)math=d;else if(math===d)math='';}
+  else if(!math&&(d==='('||d==='['))math=d;
+  else if((math==='('&&d===')')||(math==='['&&d===']'))math='';
+ }
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(!quoted){parts.push(c);if(c==='"'){quoted=true;math='';}continue;}
+  if(c==='"'){quoted=false;parts.push(c);continue;}
+  if(c==='$'){const d=text[i+1]==='$'?text.slice(i,++i+1):c;delimiter(d);parts.push(d);continue;}
+  if(c!=='\\'){parts.push(c);continue;}
+  const next=text[i+1];
+  if(next==='\\'){
+   if(/[()[\]]/.test(text[i+2]||''))delimiter(text[i+2]);
+   parts.push('\\\\');i++;continue;
+  }
+  if(next==='"'||next==='/'){parts.push(c,next);i++;continue;}
+  if(next&&/[()[\]]/.test(next)){delimiter(next);parts.push('\\\\',next);i++;continue;}
+  const macro=(text.slice(i+1,i+64).match(/^[A-Za-z]+/)||[])[0];
+  if(macro&&((math&&known.test(macro))||(!/[bfnrtu]/.test(next)&&(math||macro.length>1)))){parts.push('\\\\');continue;}
+  parts.push(c);
+ }
+ return parts.join('');
+}
 function readExternalResult(text){
  if(!text.trim())throw Error('Dán kết quả JSON của AI trước khi nhập đề.');
  if(text.length>600000)throw Error('Kết quả quá dài. Hãy chia thành những đề nhỏ hơn.');
- const clean=text.trim().replace(/^﻿/,'');
- try{return JSON.parse(clean);}catch{}
- const matches=Array.from(clean.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
- if(matches.length===1){try{return JSON.parse(matches[0][1].trim());}catch{}}
+ const clean=text.trim().replace(/^\uFEFF/,'');
+ const blocks=Array.from(clean.matchAll(/\x60\x60\x60(?:json)?\s*([\s\S]*?)\x60\x60\x60/gi));
  const a=clean.indexOf('{'), b=clean.lastIndexOf('}');
- if(a>=0&&b>a){try{return JSON.parse(clean.slice(a,b+1));}catch{}}
- throw Error('Kết quả chưa phải JSON đầy đủ. Hãy nhờ AI trả lại một khối JSON đúng theo yêu cầu rồi dán lại.');
+ const candidates=[clean,...(blocks.length===1?[blocks[0][1].trim()]:[]),...(a>=0&&b>a?[clean.slice(a,b+1)]:[])];
+ for(const candidate of new Set(candidates)){
+  if(!candidate.startsWith('{')||!candidate.endsWith('}'))continue;
+  const fixed=repairExternalLatex(candidate);
+  try{return {payload:JSON.parse(fixed),repaired:fixed!==candidate};}catch{}
+  if(fixed!==candidate){try{return {payload:JSON.parse(candidate),repaired:false};}catch{}}
+ }
+ throw Error('Không đọc được JSON. Nếu AI trả lời bị ngắt, hãy yêu cầu AI gửi lại trọn một khối JSON, rồi sao chép toàn bộ khối đó.');
 }
+
 function externalRows(plan){
  if(!Array.isArray(plan))throw Error('Kết quả thiếu plan cho văn bản chưa đánh số.');
  return validatePlan(plan.map(x=>({label:x.n===1?String(x.label??'').trim().slice(0,80):'',section:String(x.section??'').trim().slice(0,120),topic:String(x.topic??'').trim().slice(0,16000),type:x.type,level:'Tự chọn',n:x.n,p:Math.round(x.points*100),parts:x.n===1&&x.type==='essay'&&Array.isArray(x.parts)?[...new Set(x.parts.map(p=>String(p).toLowerCase().trim()).filter(p=>/^[a-h]$/.test(p)))]:[]})));
@@ -853,7 +887,7 @@ function externalRows(plan){
 function importExternal(){
  if(aborter)return;
  try{
-  const payload=readExternalResult($('externalResult').value);
+  const {payload,repaired}=readExternalResult($('externalResult').value);
   const current=createExternalSpec();
   if(externalSnapshot&&externalSnapshot.prompt!==current.prompt)throw Error('Cấu hình đã thay đổi kể từ lúc sao chép. Hãy sao chép yêu cầu mới và lấy lại kết quả để khớp đúng đề.');
   const cfg={...current.cfg};cfg.rows=cfg.rows||externalRows(payload?.plan);
@@ -868,7 +902,7 @@ function importExternal(){
   });
   if(cfg.mode==='paste')showPlan(cfg.rows,'Cấu trúc của đề vừa nhập');
   setExam(cfg,q,$('provider').value==='chatgpt'?'Nhập từ ChatGPT':'Nhập từ AI khác');
-  stat('Đã nhập đủ '+q.flat().length+' câu. Thầy kiểm tra đáp án trước khi phát đề.');
+  stat('Đã nhập đủ '+q.flat().length+' câu. Thầy kiểm tra đáp án trước khi phát đề.'+(repaired?' Đã sửa dấu gạch ngược LaTeX trong JSON.':''));
   $('result').scrollIntoView({block:'start'});
  }catch(e){stat(e.message,true);}
 }
