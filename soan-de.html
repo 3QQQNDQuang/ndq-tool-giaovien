@@ -356,9 +356,16 @@ SOFTWARE.
         <label for="apiProviderSelect" class="text-slate-400 mr-1.5">AI giải đề:</label>
         <select id="apiProviderSelect" onchange="handleProviderChange()"
           class="bg-slate-800 text-white focus:outline-none cursor-pointer">
-          <optgroup label="Gemini · có gói miễn phí, cần API key">
+          <optgroup label="Gemini · có gói API miễn phí">
             <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite</option>
+            <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
             <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+            <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
+          </optgroup>
+          <optgroup label="Bản thử nghiệm / phiên bản cũ">
+            <option value="gemini-3-flash-preview">Gemini 3 Flash Preview</option>
+            <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (dự án cũ đủ điều kiện)</option>
           </optgroup>
           <optgroup label="Không cần API key">
             <option value="chatgpt_manual">ChatGPT · sao chép / dán</option>
@@ -669,7 +676,7 @@ SOFTWARE.
     const API_PROVIDER_STORAGE_KEY = 'ndq_exam_compiler_api_provider';
     const CUSTOM_ENDPOINT_STORAGE_KEY = 'ndq_exam_compiler_custom_endpoint';
     const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-    const GEMINI_MODELS = new Set([DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash']);
+    const GEMINI_MODELS = new Set([DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-2.5-flash-lite']);
 
     if (window.pdfjsLib) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -1384,7 +1391,7 @@ SOFTWARE.
           const headers={'Content-Type':'application/json'};
           if(endpoint.apiKey) headers['x-goog-api-key']=endpoint.apiKey;
           response=await fetch(endpoint.url,{method:'POST',headers,signal:controller.signal,
-            body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0.2,responseMimeType:'application/json'}})});
+            body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:'application/json'}})});
           if(response.ok){
             const data=await response.json();
             const candidate=data?.candidates?.[0];

@@ -71,10 +71,10 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 @media(max-width:590px){.wrap{width:calc(100% - 22px)}.hero{padding:21px 17px}.panel{padding:14px}.fieldgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.row,#rows[data-mode=quick] .row{grid-template-columns:repeat(2,minmax(0,1fr))}.doc{font-size:12pt}.previewHost{padding:5px}main{padding-top:14px}}
 @page{size:A4 portrait;margin:17mm 17mm 17mm 19mm}
 @media print{body>*:not(#printExam){display:none!important}body{background:white;margin:0}#printExam{display:block!important;max-width:none;margin:0;padding:0;font-size:12pt}.question-stem,.section-title{break-after:avoid}.student-line,.math-display-line{break-inside:avoid}.solution-box{background:white}}
-.nav-home{margin-left:auto;color:white;font-size:.875rem;text-underline-offset:3px}
+</style>
+<style>.ready-pdf-link{display:inline-block;padding:.48rem .72rem;border:1px solid #8eabc8;border-radius:.55rem;color:#123d68;background:#eff6ff;font-weight:700;font-size:.9rem}.ready-pdf-link[hidden]{display:none!important}.nav-home{margin-left:auto;color:white;font-size:.875rem;text-underline-offset:3px}
 .nav-home:hover{background:#305783}
 </style>
-<style>.ready-pdf-link{display:inline-block;padding:.48rem .72rem;border:1px solid #8eabc8;border-radius:.55rem;color:#123d68;background:#eff6ff;font-weight:700;font-size:.9rem}.ready-pdf-link[hidden]{display:none!important}</style>
 </head>
 <body>
 <header><div class="wrap brand"><span class="mark" aria-hidden="true">∑</span> Xưởng đề ôn tập <a class="nav-home" href="./index.html">Trang chủ</a></div></header>
@@ -123,6 +123,21 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 <div class="toolbar"><label class="toggle"><input id="detail" type="checkbox" checked> Có lời giải chi tiết</label><label class="toggle"><input id="lines" type="checkbox"> Có dòng kẻ cho học sinh</label></div>
 <label id="providerField">AI soạn đề <select id="provider"><option value="gemini">Gemini · tạo trực tiếp</option><option value="chatgpt">ChatGPT · sao chép và dán</option><option value="external">AI khác · sao chép và dán</option></select></label>
 <div id="geminiBox">
+<label class="key">Mẫu Gemini
+<select id="geminiModel" aria-describedby="geminiTierHelp">
+<optgroup label="Gemini · có gói API miễn phí">
+  <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite (mặc định)</option>
+  <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+  <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
+  <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
+</optgroup>
+<optgroup label="Bản thử nghiệm / phiên bản cũ">
+  <option value="gemini-3-flash-preview">Gemini 3 Flash Preview</option>
+  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (dự án cũ đủ điều kiện)</option>
+</optgroup>
+</select></label>
+<p class="muted" id="geminiTierHelp" style="margin:6px 0 0">Hạn mức miễn phí tùy dự án Google AI Studio. Gemini 2.5 Flash-Lite chỉ dùng được với dự án đã dùng Gemini 2.5 trước đây. Ứng dụng không tự đổi mẫu.</p>
 <label class="key">Khóa Gemini để tạo đề mới <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập trên trang này, không gửi qua chat"></label>
 <p class="muted" style="margin:6px 0 0">Khóa không được lưu. Khi tạo đề, nội dung cấu hình được gửi đến Gemini. Dùng đề mẫu không cần khóa.</p>
 <div class="actions"><button class="primary" id="generate">Tạo đề bằng Gemini</button><button id="cancel" hidden>Hủy tạo đề</button></div>
@@ -507,7 +522,19 @@ function localPlan(input){
   return {label:r.label,topic:topic||r.section||r.label,section:r.section,type,level:'Tự chọn',n:1,p:pts?Math.round(Number(pts[1].replace(',','.'))*100):0,parts:type==='essay'?r.parts:[]};
  });
 }
-let preferredModel='gemini-flash-latest';
+const geminiNames=Object.freeze({
+ 'gemini-3.5-flash-lite':'Gemini 3.5 Flash-Lite',
+ 'gemini-4-hydrogen':'Gemini 4 Hydrogen',
+ 'gemini-3.8-flash':'Gemini 3.8 Flash',
+ 'gemini-3.6-flash':'Gemini 3.6 Flash',
+ 'gemini-3.1-flash-lite':'Gemini 3.1 Flash-Lite',
+ 'gemini-3-flash-preview':'Gemini 3 Flash Preview',
+ 'gemini-2.5-flash-lite':'Gemini 2.5 Flash-Lite'
+});
+function selectedGeminiModel(){
+ const model=$('geminiModel').value;
+ return Object.hasOwn(geminiNames,model)?model:'gemini-3.5-flash-lite';
+}
 const gemBase='https://generativelanguage.googleapis.com/v1beta/models';
 function shortWait(ms,signal){
  return new Promise((resolve,reject)=>{
@@ -517,42 +544,21 @@ function shortWait(ms,signal){
   signal.addEventListener('abort',stop,{once:true});
  });
 }
-async function alternateGemini(key,signal,used){
- try{
-  const r=await fetch(gemBase+'?pageSize=100',{signal,headers:{'x-goog-api-key':key}});
-  if(!r.ok)return null;
-  const names=(await r.json()).models?.filter(m=>m.supportedGenerationMethods?.includes('generateContent'))
-   .map(m=>String(m.name).replace(/^models\//,'')).filter(m=>m!==used)||[];
-  if(used==='gemini-flash-latest'){
-   return names.find(m=>m==='gemini-flash-lite-latest') ||
-    names.filter(m=>/^gemini-\d+(?:\.\d+)?-flash-lite$/.test(m)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0] ||
-    names.filter(m=>/^gemini-\d+(?:\.\d+)?-flash$/.test(m)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0] || null;
-  }
-  return names.find(m=>m==='gemini-flash-latest')||null;
- }catch(e){if(signal.aborted)throw e;return null;}
-}
-async function requestGemini(key,signal,prompt,responseSchema){
- const req=model=>fetch(gemBase+'/'+encodeURIComponent(model)+':generateContent',{
+async function requestGemini(key,signal,prompt,responseSchema,model){
+ const url=gemBase+'/'+encodeURIComponent(model)+':generateContent';
+ const req=()=>fetch(url,{
   method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},
-  body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.25,responseMimeType:'application/json',responseSchema,maxOutputTokens:24576}})});
- const model=preferredModel;
- let response=await req(model);
+  body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',responseSchema,maxOutputTokens:24576}})});
+ let response=await req();
  if([502,503,504].includes(response.status)){
-  stat('Gemini tạm thời bận. Đang thử lại…');
+  stat(geminiNames[model]+' tạm thời bận. Đang thử lại cùng mẫu…');
   await shortWait(1400,signal);
-  const original=response, candidate=await alternateGemini(key,signal,model);
-  if(candidate){
-   const fallback=await req(candidate);
-   if(fallback.ok){response=fallback;preferredModel=candidate;}
-   else if([400,403,404].includes(fallback.status))response=await req(model);
-   else response=fallback;
-  }else response=await req(model);
-  if([400,403,404].includes(response.status))response=original;
+  response=await req();
  }
  if(!response.ok){
-  if([400,401,403].includes(response.status))throw Error('Gemini từ chối yêu cầu. Kiểm tra khóa, quyền dùng mô hình và cấu hình API.');
-  if([502,503,504].includes(response.status))throw Error('Gemini vẫn tạm thời không phục vụ (HTTP '+response.status+'). Cấu trúc của thầy vẫn còn. Thử lại sau hoặc mở đề mẫu để kiểm tra xuất tệp.');
-  if(response.status===429)throw Error('Gemini đã chạm giới hạn sử dụng. Đợi một lúc hoặc kiểm tra hạn mức của khóa.');
+  if([400,401,403,404].includes(response.status))throw Error(geminiNames[model]+' không nhận yêu cầu (HTTP '+response.status+'). Thầy kiểm tra API key và quyền dùng mẫu trong Google AI Studio, hoặc chọn mẫu khác.');
+  if([502,503,504].includes(response.status))throw Error(geminiNames[model]+' tạm thời không phản hồi (HTTP '+response.status+'). Cấu trúc vẫn còn. Thầy thử lại hoặc chọn mẫu khác.');
+  if(response.status===429)throw Error(geminiNames[model]+' báo giới hạn lượt gọi hoặc hạn mức (HTTP 429). Thầy xem Rate Limits trong Google AI Studio hoặc dùng ChatGPT / AI khác.');
   throw Error('Gemini chưa phản hồi thành công (HTTP '+response.status+').');
  }
  const payload=await response.json(), candidate=payload.candidates?.[0];
@@ -566,9 +572,9 @@ function validatePlan(plan){
  if(plan.reduce((s,r)=>s+r.n,0)>60)throw Error('Một đề được tối đa 60 câu, không tính riêng các ý a), b), c).');
  return plan;
 }
-async function planViaGemini(input,key,signal){
+async function planViaGemini(input,key,signal,model){
  const prompt=JSON.stringify({instruction:'Chỉ phân tích cấu trúc đề do giáo viên cung cấp, KHÔNG tự soạn câu hỏi. Trích ra từng Câu/Bài hoặc nhóm nếu chỉ có số lượng chung. Giữ nguyên thứ tự và tên phần. Không tự tăng số câu hoặc tách a/b/c thành câu mới. Nếu số lượng không ghi, dùng một câu cho mỗi mô tả cụ thể. Khi không có điểm, trả 0. Dùng tiếng Việt.',structure:input,fields:{type:'mcq | tf | short | essay',n:'số câu trong nhóm',topic:'đủ yêu cầu, nội dung và ý nhỏ của nhóm',label:'nhãn Câu/Bài nếu n=1 và văn bản có nhãn; nếu không, chuỗi rỗng',section:'tiêu đề phần trong nguồn, hoặc rỗng',points:'điểm mỗi câu hoặc 0',parts:'các ký tự a, b, c… nếu câu tự luận nêu đích danh, nếu không []'}});
- const raw=(await requestGemini(key,signal,prompt,planSchema)).rows;
+ const raw=(await requestGemini(key,signal,prompt,planSchema,model)).rows;
  if(!Array.isArray(raw))throw Error('Gemini chưa đọc được các dòng cấu trúc.');
  return validatePlan(raw.map(x=>({topic:String(x.topic??'').trim(),type:x.type,n:x.n,label:x.n===1?String(x.label??'').trim().slice(0,80):'',section:String(x.section??'').trim().slice(0,120),level:'Tự chọn',p:Math.round(x.points*100),parts:x.type==='essay'&&x.n===1&&Array.isArray(x.parts)?[...new Set(x.parts.map(p=>String(p).toLowerCase().trim()).filter(p=>/^[a-h]$/.test(p)))]:[]})));
 }
@@ -593,21 +599,21 @@ async function inspectStructure(){
   aborter=new AbortController();const current=aborter;setBusy(true);
   const timer=setTimeout(()=>current.abort(),60000);
   showPlan(null,'Đang phân tích văn bản…');
-  try{const result=await planViaGemini(source,key,current.signal);
+  try{const result=await planViaGemini(source,key,current.signal,selectedGeminiModel());
       if($('pasteText').value.trim()===source){cachedPlan={source,rows:result};showPlan(result,'Đã phân tích; thầy kiểm tra trước khi soạn');}}
   finally{clearTimeout(timer);aborter=null;setBusy(false);}
  }catch(e){showPlan(null,e.name==='AbortError'?'Đã hủy hoặc quá thời gian phân tích.':e.message);}
 }
 function setBusy(b){
- for(const k of ['generate','demo','parsePaste','pasteSample'])$(k).disabled=b;
+ for(const k of ['generate','demo','parsePaste','pasteSample','provider','geminiModel'])$(k).disabled=b;
  $('cancel').hidden=!b;
 }
 
 const schema={type:'OBJECT',required:['questions'],properties:{questions:{type:'ARRAY',items:{type:'OBJECT',required:['stem','options','answer','explanation'],properties:{stem:{type:'STRING'},options:{type:'ARRAY',items:{type:'STRING'}},answer:{type:'STRING'},explanation:{type:'STRING'}}}}}};
-async function generateBatch(cfg,r,n,previous,key,signal){
+async function generateBatch(cfg,r,n,previous,key,signal,model){
  const prompt=JSON.stringify({tac_vu:'Viết câu hỏi ôn tập mới, độc lập, đủ dữ kiện và chính xác, bằng tiếng Việt trừ khi môn học yêu cầu ngôn ngữ khác. Tuân thủ dạng câu và độ khó; kiểm tra phép tính, đáp án và không dựa vào hình chưa cung cấp. Không chèn mã, HTML, lời dẫn ngoài câu hỏi. Công thức toán dùng LaTeX với $...$ hoặc $$...$$.',mon:cfg.subject,lop:cfg.grade,bo_sach:cfg.book,pham_vi:r.topic,pham_vi_chung:cfg.scope,muc_do:r.level,dang:TYPES[r.type],so_cau:n,ghi_chu:cfg.notes,nhan_goc:r.label||'',yeu_cau_y_nho:r.parts?.length?'Trong stem, mỗi ý phải bắt đầu một dòng riêng bằng đúng nhãn '+r.parts.map(p=>p+')').join(', ')+'. Giải từng ý theo thứ tự.':'Nếu cấu trúc mô tả nhiều yêu cầu cho một câu, giữ tất cả yêu cầu trong câu đó.',co_so:cfg.structure?'Bám sát cấu trúc đã dán của dòng này, không đổi loại câu hoặc số câu.':'Bám sát ma trận.',
   dinh_dang:{stem:'Nội dung câu hỏi, không thêm số thứ tự',options:r.type==='mcq'?'Đúng 4 lựa chọn, không thêm nhãn A–D':r.type==='tf'?'Đúng 4 mệnh đề, không thêm nhãn a–d':'Mảng rỗng',answer:r.type==='mcq'?'Chỉ một chữ A, B, C hoặc D':r.type==='tf'?'Ví dụ Đ,S,Đ,S; đúng thứ tự 4 mệnh đề':'Đáp án hoặc các ý chính, có đơn vị nếu cần',explanation:cfg.detail?(r.type==='tf'?'Giải từng ý a), b), c), d), nêu vì sao đúng hoặc sai':'Giải chi tiết theo từng bước, giải thích đáp án'):'Chuỗi rỗng'},khong_lap:previous.slice(0,48).map(s=>s.slice(0,150))});
- const payload=await requestGemini(key,signal,prompt,schema);
+ const payload=await requestGemini(key,signal,prompt,schema,model);
  try{
    const validated=validate(payload.questions,r.type,n,cfg.detail);
    verifyParts(validated,r);
@@ -628,13 +634,14 @@ async function generate(){
  try{cfg=readConfig();}catch(e){stat(e.message,true);return;}
  const key=$('key').value.trim();
  if(!key){stat('Thầy nhập khóa Gemini để tạo đề mới, hoặc mở đề mẫu để dùng thử.',true);$('key').focus();return;}
+ const model=selectedGeminiModel();
  aborter=new AbortController();const signal=aborter.signal;const timer=setTimeout(()=>aborter?.abort('timeout'),6*60*1000);
  setBusy(true);
  let done=0;
  try{
   if(cfg.mode==='paste'){
     stat('Đang đối chiếu cấu trúc đã dán…');
-    cfg.rows=cachedPlan?.source===cfg.structure?cachedPlan.rows:validatePlan(localPlan(cfg.structure)||await planViaGemini(cfg.structure,key,signal));
+    cfg.rows=cachedPlan?.source===cfg.structure?cachedPlan.rows:validatePlan(localPlan(cfg.structure)||await planViaGemini(cfg.structure,key,signal,model));
     if($('pasteText').value.trim()===cfg.structure){cachedPlan={source:cfg.structure,rows:cfg.rows};showPlan(cfg.rows,'Cấu trúc dùng để tạo đề');}
   }
   const count=cfg.rows.reduce((n,r)=>n+r.n,0);
@@ -642,12 +649,12 @@ async function generate(){
   for(const [i,r] of cfg.rows.entries()){
    const questions=[];for(let start=0;start<r.n;start+=8){
     stat('Đang tạo dòng '+(i+1)+'/'+cfg.rows.length+' · '+done+'/'+count+' câu đã nhận.');
-    const batch=await generateBatch(cfg,r,Math.min(8,r.n-start),[...seen],key,signal);
+    const batch=await generateBatch(cfg,r,Math.min(8,r.n-start),[...seen],key,signal,model);
     for(const q of batch){const id=q.stem.toLocaleLowerCase('vi').replace(/\s+/g,' ');if(seen.has(id))throw Error('Gemini tạo trùng câu giữa các lượt. Thử tạo lại hoặc chia rõ phạm vi từng dòng.');seen.add(id);questions.push(q);}
     done+=batch.length;
    }groups.push(questions);
   }
-  setExam(cfg,groups,'Gemini');stat('Đã tạo đủ '+count+' câu. Thầy rà soát nội dung và đáp án trước khi phát đề.');$('result').scrollIntoView({block:'start'});
+  setExam(cfg,groups,geminiNames[model]);stat('Đã tạo đủ '+count+' câu. Thầy rà soát nội dung và đáp án trước khi phát đề.');$('result').scrollIntoView({block:'start'});
  }catch(e){stat(signal.aborted?(signal.reason==='timeout'?'Quá thời gian chờ. Thử giảm số câu của đề.':'Đã hủy tạo đề.'):e instanceof TypeError?'Không kết nối được Gemini. Kiểm tra Internet và thử lại.':e.message,true);}
  finally{clearTimeout(timer);aborter=null;setBusy(false);}
 }
