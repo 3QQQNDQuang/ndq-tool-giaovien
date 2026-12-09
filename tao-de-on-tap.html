@@ -61,7 +61,7 @@ small,.muted{color:var(--muted);font-size:.875rem}.rowhead,.row{display:grid;gri
 #externalPanel textarea{font:13px/1.5 ui-monospace,monospace;min-height:100px}
 .external-link{font-weight:700;color:var(--blue);padding:8px 5px}
 .preset-bar select{flex:1 1 300px;max-width:460px;margin:0}
-#pasteExternal{min-height:44px}
+#pasteExternal,#copyPromptAgain{min-height:44px}
 summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}details p{margin:8px 0}.key{margin-top:12px;max-width:340px} .previewHost{margin-top:12px;background:#e7eef8;border:1px solid #d8e1ef;border-radius:12px;padding:13px;min-width:0}
 .doc{background:white;max-width:210mm;margin:auto;padding:clamp(18px,4vw,48px);color:#111;font:13pt/1.31 "Times New Roman",serif;overflow-wrap:anywhere}
 .doc h2{text-align:center;font-size:16pt;margin:0 0 5px}.doc p{margin:3px 0}.doc .meta{text-align:center}.doc .section-title{margin:12px 0 6px;font-weight:700}.question-block{margin-bottom:8px}.question-stem{margin-bottom:3px}.options-grid-1{padding-left:14px}.solution-box{border-left:2px solid #5d789c;margin:5px 0 8px;padding:3px 8px;background:#f5f8fc}.solution-label{font-weight:700}
@@ -129,7 +129,14 @@ summary{cursor:pointer;font-weight:700;font-size:.93rem;color:var(--blue)}detail
 <div id="externalPanel" hidden>
 <p class="muted" id="providerHelp">Không cần khóa API. Sao chép yêu cầu sang ChatGPT rồi dán kết quả về đây; trang sẽ kiểm tra cấu trúc và xuất tệp.</p>
 <div class="actions"><button class="primary" id="copyRequest">Tạo và sao chép yêu cầu</button><a class="external-link" id="openChatGPT" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Mở ChatGPT</a></div>
-<div id="promptBox" hidden><label>Yêu cầu để dán vào AI<textarea id="externalPrompt" spellcheck="false" readonly></textarea></label></div>
+<div id="promptBox" hidden>
+<div class="toolbar" style="margin-top:10px;justify-content:space-between">
+<label for="externalPrompt">Yêu cầu để dán vào AI</label>
+<button id="copyPromptAgain" type="button">Sao chép yêu cầu</button>
+</div>
+<textarea id="externalPrompt" spellcheck="false" aria-describedby="externalCopyStatus" readonly></textarea>
+<p id="externalCopyStatus" role="status" class="muted" style="margin:6px 0 0" hidden></p>
+</div>
 <div class="toolbar" style="margin-top:10px;justify-content:space-between">
 <label for="externalResult">Kết quả AI trả về</label>
 <button id="pasteExternal" type="button">Dán kết quả JSON</button>
@@ -788,12 +795,26 @@ function createExternalSpec(){
  ];
  return {cfg,prompt:lines.join('\n\n')};
 }
+async function copyVisibleExternalPrompt(){
+ const field=$('externalPrompt'), status=$('externalCopyStatus');
+ if(!field.value)return;
+ let copied=false;
+ try{
+  if(!navigator.clipboard?.writeText)throw Error('CLIPBOARD_UNAVAILABLE');
+  await navigator.clipboard.writeText(field.value);copied=true;
+ }catch{
+  field.focus({preventScroll:true});field.select();
+  try{copied=document.execCommand('copy');}catch{}
+ }
+ status.textContent=copied?'Đã sao chép yêu cầu. Thầy có thể dán vào AI đã chọn.'
+   :'Không sao chép tự động được. Thầy nhấn giữ trong ô yêu cầu rồi chọn Sao chép.';
+ status.hidden=false;
+}
 async function copyExternalRequest(){
  try{
   const a=createExternalSpec();externalSnapshot=a;
-  $('externalPrompt').value=a.prompt;$('promptBox').hidden=false;
-  try{await navigator.clipboard.writeText(a.prompt);stat('Đã sao chép yêu cầu. Mở AI, dán yêu cầu vào đó rồi mang kết quả JSON về đây.');}
-  catch{$('externalPrompt').focus();$('externalPrompt').select();stat('Yêu cầu đã hiện trong ô. Thầy sao chép ô này rồi dán sang AI.');}
+  $('externalPrompt').value=a.prompt;$('promptBox').hidden=false;stat('');
+  await copyVisibleExternalPrompt();
  }catch(e){stat(e.message,true);}
 }
 function externalPasteStatus(message){
@@ -852,6 +873,7 @@ function importExternal(){
  }catch(e){stat(e.message,true);}
 }
 $('provider').onchange=selectProvider;$('copyRequest').onclick=copyExternalRequest;$('importResult').onclick=importExternal;
+$('copyPromptAgain').onclick=copyVisibleExternalPrompt;
 $('pasteExternal').onclick=pasteExternalResult;$('externalResult').oninput=()=>externalPasteStatus('');
 selectProvider();
 setMode('quick');replaceRows([{type:'mcq',n:4,points:.5},{type:'short',n:2,points:1},{type:'essay',n:2,points:3}]);

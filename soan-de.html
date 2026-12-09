@@ -507,10 +507,13 @@ SOFTWARE.
         <a id="manualChatgptLink" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer"
           class="inline-block text-blue-800 font-semibold underline">Mở ChatGPT ↗</a>
         <div id="manualPromptWrap" hidden>
-          <label for="manualAiPrompt" class="block font-semibold mb-1">Yêu cầu gửi cho AI</label>
-          <textarea id="manualAiPrompt" rows="4" readonly spellcheck="false"
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <label for="manualAiPrompt" class="font-semibold">Yêu cầu để dán vào AI</label>
+            <button id="copyManualAiPromptBtn" type="button" onclick="copyManualAiPrompt()" class="min-h-[44px] px-3 py-2 bg-white border border-blue-300 rounded-lg text-blue-900 font-semibold">Sao chép yêu cầu</button>
+          </div>
+          <textarea id="manualAiPrompt" rows="4" readonly spellcheck="false" aria-describedby="manualAiCopyStatus"
             class="w-full border border-blue-200 rounded-lg p-2 bg-white"></textarea>
-          <button type="button" onclick="copyManualAiPrompt()" class="mt-1 px-3 py-2 bg-white border border-blue-300 rounded-lg font-semibold">Sao chép yêu cầu</button>
+          <p id="manualAiCopyStatus" role="status" class="empty:hidden text-blue-900"></p>
           <p id="manualAiAttachment" hidden class="mt-2 font-semibold">Đính kèm lại tệp gốc trong cuộc trò chuyện với AI, nhất là nếu đề có hình hoặc là bản scan.</p>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -1609,8 +1612,10 @@ SOFTWARE.
         field.focus(); field.select();
         try { copied = document.execCommand('copy'); } catch (e) {}
       }
-      showStatus(copied ? 'Đã sao chép. Dán yêu cầu sang AI đã chọn, rồi dán JSON kết quả về đây.'
-        : 'Hãy nhấn giữ hoặc chọn toàn bộ nội dung trong ô yêu cầu để sao chép.', 'info');
+      const message = copied ? 'Đã sao chép yêu cầu. Thầy có thể dán vào AI đã chọn.'
+        : 'Không sao chép tự động được. Thầy nhấn giữ trong ô yêu cầu rồi chọn Sao chép.';
+      document.getElementById('manualAiCopyStatus').textContent = message;
+      document.getElementById('statusBox').classList.add('hidden');
     }
 
     async function compileExam() {
