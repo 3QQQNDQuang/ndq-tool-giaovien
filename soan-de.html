@@ -1385,8 +1385,27 @@ SOFTWARE.
       });
     }
 
-    async function requestGeminiExam(endpoint, parts, phase='') {
+    const examJsonSchema = (() => {
+      const str={type:'string'}, bool={type:'boolean'};
+      const array=items=>({type:'array',items});
+      const object=(properties,required)=>({type:'object',properties,required});
+      const question=object({
+        number:str, stem:str, kind:{type:'string',enum:['mcq','truefalse','short','written','mixed']},
+        options:array(str),correctAnswer:str,explanation:str,questionSvg:str,solutionSvg:str,needsReview:bool
+      },['number','stem','kind','options','explanation']);
+      const section=object({
+        title:str,before:str,instructions:str,after:str,continuesPrevious:bool,
+        type:{type:'string',enum:['mcq','written','mixed']},questions:array(question)
+      },['title','continuesPrevious','questions']);
+      return (pdf)=>object({
+        ...(pdf ? {pagesRead:array({type:'integer'})} : {}),
+        unreadablePages:array({type:'integer'}),sections:array(section)
+      },pdf ? ['pagesRead','unreadablePages','sections'] : ['unreadablePages','sections']);
+    })();
+
+    async function requestGeminiExam(endpoint, parts, phase='', pdf=false) {
       let response;
+      let trySchema=!!endpoint.apiKey && !endpoint.withoutSchema;
       for (let attempt=0;attempt<3;attempt++) {
         const controller=new AbortController();
         const timer=setTimeout(()=>controller.abort(),120000);
@@ -1394,7 +1413,15 @@ SOFTWARE.
           const headers={'Content-Type':'application/json'};
           if(endpoint.apiKey) headers['x-goog-api-key']=endpoint.apiKey;
           response=await fetch(endpoint.url,{method:'POST',headers,signal:controller.signal,
-            body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:'application/json'}})});
+            body:JSON.stringify({contents:[{parts}],generationConfig:{
+              responseMimeType:'application/json',
+              ...(trySchema ? {responseJsonSchema:examJsonSchema(pdf)} : {})
+            }})});
+          if(response.status===400 && trySchema && attempt<2){
+            // Compatibility fallback for a model that rejects the schema config.
+            trySchema=false;endpoint.withoutSchema=true;
+            continue;
+          }
           if(response.ok){
             const data=await response.json();
             const candidate=data?.candidates?.[0];
@@ -1402,7 +1429,7 @@ SOFTWARE.
             if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('Gemini không hoàn tất phản hồi ('+candidate.finishReason+').');
             const raw=candidate?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
             try{return readAiExamJson(raw);}
-            catch(e){e.splitPdfBatch=true;throw e;}
+            catch(e){throw Object.assign(Error('Gemini trả về dữ liệu không hợp lệ hoặc chưa đủ.'),{splitPdfBatch:true});}
           }
         }finally{clearTimeout(timer);}
         if(![429,502,503,504].includes(response.status)||attempt===2)break;
@@ -1448,6 +1475,10 @@ SOFTWARE.
 
     async function compileAllPdf(work, paste, prompt, endpoint, jobVersion) {
       const {pdf,texts}=work,total=pdf.numPages,all=[];
+      // Resume only in this tab, for the same file/content/preferences/model.
+      const fingerprint=JSON.stringify([paste,prompt,endpoint.url,endpoint.apiKey||'']);
+      if(work.resume?.fingerprint!==fingerprint)work.resume={fingerprint,done:new Map()};
+      const done=work.resume.done;
       const check=()=>{if(jobVersion!==uploadVersion)throw Error('Tệp đã thay đổi trong lúc xử lý. Hãy bấm biên dịch lại.');};
       const norm=s=>s.normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');
       function append(sections){
@@ -1461,39 +1492,55 @@ SOFTWARE.
           }else all.push(section);
         }
       }
-      async function batch(start,end){
+      async function batch(start,end,retrying=false,prepared=null){
         check();
+        const batchKey=start+':'+end;
+        if(done.has(batchKey)){
+          append(structuredClone(done.get(batchKey)));
+          return;
+        }
+        if(start!==end && (done.has(start+':'+start)||done.has(end+':'+end))){
+          await batch(start,start);await batch(end,end);return;
+        }
         const label=(start===end?'Trang '+start:'Trang '+start+'–'+end)+' / '+total;
-        showStatus(label+': đang đọc và giải…','info');
+        showStatus(label+(retrying ? ': Gemini trả về lỗi định dạng. Đang thử lại riêng trang này…' : ': đang đọc và giải…'),'info');
         let parts;
         try{
           const targets=Array.from({length:end-start+1},(_,i)=>start+i);
           const note='Chỉ biên dịch và giải các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Một phần tiếp diễn PHẢI đặt continuesPrevious:true; chỉ đánh dấu true cho phần đang tiếp diễn từ trang trước, không dùng cho phần hoặc đề mới. Không lặp lại tiêu đề/hướng dẫn đã chép. Ghi chính xác before/instructions/after khi có chữ gốc ở trang đích. Trang bìa hoặc trang chỉ có chữ ngoài câu hỏi có thể trả một mục questions:[] kèm chữ gốc; trang không có nội dung mới dùng sections:[]. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
-          parts=[{text:prompt+'\n\n'+note+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
-          for(let page=Math.max(1,start-1);page<=Math.min(total,end+1);page++){
+          const retryNote=retrying ? '\nPhản hồi lần trước không hợp lệ hoặc chưa đủ. Đọc lại trang đích và trả đủ câu theo thứ tự. Không tự sửa đề. Lời giải rõ nhưng gọn, SVG đơn giản nếu có hình. Trả duy nhất một JSON hoàn chỉnh: xuống dòng trong chuỗi phải escape, mọi dấu gạch chéo ngược LaTeX phải escape hai lần theo JSON.' : '';
+          parts=[{text:prompt+'\n\n'+note+retryNote+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
+          if(prepared) parts.push(...prepared);
+          else for(let page=Math.max(1,start-1);page<=Math.min(total,end+1);page++){
             check();
             parts.push({text:(page>=start&&page<=end?'TRANG ĐÍCH ':'TRANG THAM CHIẾU ')+page+' / '+total+'\n'+(texts[page-1]||'(Trang scan: đọc trực tiếp ảnh bên dưới.)')});
             parts.push(await pdfPagePart(pdf,page));
           }
           check();
-          const data=await requestGeminiExam(endpoint,parts,label+' · ');
+          const data=await requestGeminiExam(endpoint,parts,label+' · ',true);
           check();
           if(!Array.isArray(data?.pagesRead)||data.pagesRead.length!==targets.length||targets.some((p,i)=>p!==Number(data.pagesRead[i]))||!Array.isArray(data?.sections)){
             throw Object.assign(Error('Gemini chưa xác nhận đã đọc đủ các trang yêu cầu.'),{splitPdfBatch:true});
           }
           if(Array.isArray(data.unreadablePages)&&data.unreadablePages.length)throw Object.assign(Error('Gemini báo không đọc rõ trang '+data.unreadablePages.join(', ')+'.'),{splitPdfBatch:true});
+          let clean=[];
           if(data.sections.length){
-            let clean;
             try{clean=verifyAiExam(data,true).sections;}
             catch(e){e.splitPdfBatch=true;throw e;}
-            append(clean);
           }
+          append(clean);
+          done.set(batchKey,structuredClone(clean));
         }catch(e){
+          check();
           if(e.splitPdfBatch&&start!==end){
             parts=null;
             await batch(start,start);await batch(end,end);return;
           }
-          throw Error(label+': '+(e.name==='AbortError'?'Gemini phản hồi quá lâu.':e.message));
+          if(e.splitPdfBatch && !retrying && parts){
+            await batch(start,end,true,parts.slice(1));return;
+          }
+          const next=done.size ? ' Bấm biên dịch lại trong cùng tab để tiếp tục; các trang đã xử lý được giữ tạm.' : '';
+          throw Error(label+': '+(e.name==='AbortError'?'Gemini phản hồi quá lâu.':e.message)+next);
         }
       }
       for(let start=1;start<=total;){
@@ -1516,6 +1563,7 @@ SOFTWARE.
         if(next<0)missing++;
         else cursor=next+1;
       }
+      work.resume=null;
       return {sections:all, sourceOrderWarning:missing>0};
     }
 
@@ -1631,13 +1679,39 @@ SOFTWARE.
       return value === 'chatgpt_manual' || value === 'other_manual';
     }
 
+    function fixJsonStringEscapes(value) {
+      let result='', inside=false;
+      const commands=/^(?:frac|dfrac|tfrac|sqrt|text(?:bf|rm|it)?|times|to|theta|tan|begin|beta|binom|boldsymbol|right(?:arrow)?|rho|ref|neq|ne|notin|nabla|nu|newcommand|boxed|big|bigg|bcancel|bf|bar|underbrace|upsilon|underline|ldots)\b/;
+      for(let i=0;i<value.length;i++){
+        const c=value[i], next=value[i+1];
+        if(c==='"'){inside=!inside;result+=c;continue;}
+        if(inside&&c==='\\'){
+          const rest=value.slice(i+1,i+30);
+          if(commands.test(rest)||(/^u/.test(rest)&&!/^u[\da-f]{4}/i.test(rest))||
+             (next&&next!=='u'&&!/^["\\/bfnrt]$/.test(next))){
+            result+='\\\\';
+          }else if(next){result+=c+next;i++;}
+          else result+=c;
+        }else if(inside&&/[\u0000-\u001f]/.test(c)){
+          result+=JSON.stringify(c).slice(1,-1);
+        }else result+=c;
+      }
+      return result;
+    }
+
     function readAiExamJson(input) {
-      const raw = input.trim().replace(/^\uFEFF/, '');
+      const raw = String(input||'').trim().replace(/^\uFEFF/, '');
       const fenced = Array.from(raw.matchAll(/```(?:json)?[^\S\r\n]*\r?\n([\s\S]*?)```/gi));
       const candidates = [raw, ...fenced.map(m => m[1].trim())];
       for (const candidate of candidates) {
-        try { return JSON.parse(candidate); } catch (e) {}
+        for(const attempt of [candidate,fixJsonStringEscapes(candidate)]){
+          try {
+            const parsed=JSON.parse(attempt);
+            if(parsed && typeof parsed==='object' && !Array.isArray(parsed))return parsed;
+          } catch {}
+        }
       }
+      // Never guess missing braces/quotes or accept a truncated exam.
       throw new Error('JSON không hợp lệ hoặc bị cắt. Hãy sao chép nguyên khối JSON đầy đủ từ AI.');
     }
 
