@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 15</title>
+  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 16</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
@@ -346,7 +346,7 @@ SOFTWARE.
       </div>
       <div>
         <h1 class="font-bold text-sm sm:text-base leading-tight">Biên Soạn Đề Thi & Lời Giải Pro</h1>
-        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 15</span>
+        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 16</span>
         <p class="text-[11px] text-slate-300">Toán · Lý · Hóa — Chuẩn mũ góc VN · Xem trước A4 · Xuất Word & PDF</p>
       </div>
     </div>
@@ -1434,7 +1434,7 @@ SOFTWARE.
       },pdf ? ['pagesRead','unreadablePages','sections'] : ['unreadablePages','sections']);
     })();
 
-    async function requestGeminiExam(endpoint, parts, phase='', pdf=false, schema=null) {
+    async function requestGeminiExam(endpoint, parts, phase='', pdf=false, schema=null, keepPartial=false) {
       let response;
       const plain=schema==='plain';
       let trySchema=!plain && !!endpoint.apiKey && !endpoint.withoutSchema;
@@ -1457,8 +1457,8 @@ SOFTWARE.
           if(response.ok){
             const data=await response.json();
             const candidate=data?.candidates?.[0];
-            if(candidate?.finishReason==='MAX_TOKENS')throw Object.assign(new Error('Gemini trả lời chưa hết vì giới hạn độ dài.'),{splitPdfBatch:true});
-            if(candidate?.finishReason&&candidate.finishReason!=='STOP')throw Error('Gemini không hoàn tất phản hồi ('+candidate.finishReason+').');
+            if(candidate?.finishReason==='MAX_TOKENS'&&!(plain&&keepPartial))throw Object.assign(new Error('Gemini trả lời chưa hết vì giới hạn độ dài.'),{splitPdfBatch:true});
+            if(candidate?.finishReason&&candidate.finishReason!=='STOP'&&!(plain&&keepPartial&&candidate.finishReason==='MAX_TOKENS'))throw Error('Gemini không hoàn tất phản hồi ('+candidate.finishReason+').');
             const raw=candidate?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
             if(plain) return raw;
             try{return readAiExamJson(raw);}
@@ -1474,7 +1474,7 @@ SOFTWARE.
       if(status===429) throw Error('Gemini báo giới hạn lượt gọi hoặc hạn mức của dự án (HTTP 429). Thầy xem Rate Limits trong Google AI Studio, chờ hạn mức mở lại hoặc dùng ChatGPT / AI khác.');
       if(status===401||status===403) throw Error('Gemini không cấp quyền (HTTP '+status+'). Thầy kiểm tra API key và quyền dùng mẫu đã chọn trong Google AI Studio.');
       if(status===404) throw Error('Không tìm thấy mẫu Gemini hoặc điểm kết nối đã chọn (HTTP 404). Thầy kiểm tra mục AI giải đề.');
-      if([502,503,504].includes(status)) throw Error('Gemini tạm thời chưa phản hồi (HTTP '+status+'). Thầy có thể thử lại sau hoặc tự chọn mẫu khác.');
+      if([502,503,504].includes(status)) throw Object.assign(Error('Gemini tạm thời chưa phản hồi (HTTP '+status+'). Thầy có thể thử lại sau hoặc tự chọn mẫu khác.'),{temporaryGemini:true});
       throw Error('Gemini báo HTTP '+(status??'lỗi kết nối')+'.');
     }
 
@@ -2138,26 +2138,47 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       showStatus('Đã biên dịch bản học sinh: '+safe.count+' câu qua '+total+' trang. Có thể xuất Word/PDF HS; bấm bước 2 khi cần lời giải.'+warning,warning?'info':'success');
     }
 
-    function parseSolutionGroup(raw,size){
-      const value=String(raw||'').trim().replace(/^```(?:text)?[ \t]*\r?\n/i,'').replace(/\r?\n```[ \t]*$/,'');
-      const fail=()=>{throw Object.assign(Error('Gemini chưa trả đủ lời giải cho nhóm câu.'),{splitPdfBatch:true});};
-      const lines=value.split(/\r?\n/);
-      if(lines.pop()!=='@@END')fail();
-      const solved=[];
-      let active=null;
-      for(const line of lines){
-        const m=/^@@ITEM (\d+)\s*$/.exec(line);
-        if(m&&!active&&Number(m[1])===solved.length+1)active={explanation:'',correctAnswer:'',state:0};
-        else if(active&&active.state===0&&/^@@ANSWER(?:\s|$)/.test(line)){
-          active.correctAnswer=line.slice(8).trim();active.state=1;
-        }else if(active&&active.state===1&&line==='@@SOLUTION'){active.state=2;}
-        else if(active&&active.state===2&&line==='@@ENDITEM'&&active.explanation.trim()){
-          solved.push(active);active=null;
-        }else if(active&&active.state===2&&!/^@@/.test(line)){active.explanation+=line+'\n';}
-        else if(line.trim())fail();
+    function validateTeacherSolution(q, answer, explanation){
+      if(typeof explanation!=='string'||!explanation.trim()||/^\s*(?:\.\.\.|…)\s*$/.test(explanation))return null;
+      const raw=String(answer??'').trim();
+      const letter=/^(?:(?:đáp án(?: đúng)?|chọn(?: đáp án)?)\s*:?\s*)?\(?([A-Z])\s*[.)]?$/iu.exec(raw)?.[1].toUpperCase()||'';
+      const choice=q.kind==='mcq' && q.options.length;
+      const uncertain=/^(?:\?|-|không xác định|cần đối chiếu)[.!]?$/iu.test(raw);
+      if(choice && !uncertain && !choiceLetters(q.options).includes(letter))return null;
+      return {correctAnswer:choice && !uncertain ? letter : '',explanation:explanation.trim(),needsReview:!!(choice&&uncertain)};
+    }
+
+    function parseSolutionGroup(raw,group){
+      const expected=new Map(group.map(o=>[o.id,o.q]));
+      const seen=new Set(), found=new Map();
+      let block=null;
+      for(const row of String(raw||'').split(/\r?\n/)){
+        const line=row.trim();
+        const head=/^@@ITEM\s+Q(\d+)\s*$/i.exec(line);
+        if(head){
+          const id=Number(head[1]);
+          if(seen.has(id)){found.delete(id);block=null;continue;}
+          seen.add(id);
+          block=expected.has(id)?{id,answer:'',solution:null}:null;
+        }else if(block){
+          const ans=/^@@ANSWER(?:[ \t]*:)?(?:[ \t]+(.*))?$/i.exec(line);
+          const sol=/^@@SOLUTION(?:[ \t]*:)?(?:[ \t]+(.*))?$/i.exec(line);
+          if(/^@@ENDITEM$/i.test(line)){
+            const one=validateTeacherSolution(expected.get(block.id),block.answer,block.solution?.join('\n'));
+            if(one)found.set(block.id,one);
+            block=null;
+          }else if(ans&&block.solution===null){
+            block.answer=ans[1]||'';
+          }else if(sol&&block.solution===null){
+            block.solution=sol[1]?[sol[1]]:[];
+          }else if(/^@@/.test(line)){
+            block=null;
+          }else if(block.solution!==null){
+            block.solution.push(row);
+          }
+        }
       }
-      if(active||solved.length!==size)fail();
-      return solved;
+      return found; // Only complete, uniquely identified blocks; an absent final @@END is harmless.
     }
 
     async function solveStagedPdf(){
@@ -2170,49 +2191,85 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       solvingStagedPdf=true;cbtn.disabled=true;refreshPdfActions();
       const base=structuredClone(examData.sections);
       const questions=base.flatMap(s=>s.questions);
-      const sources=questions.map(q=>[q.number,q.stem,q.options,q.kind,q.questionImage||q.questionSvg]);
-      const stamp=JSON.stringify(sources);
+      const getStamp=sections=>JSON.stringify(sections.flatMap(s=>s.questions.map(q=>[q.number,q.stem,q.options,q.kind,q.questionImage||q.questionSvg])));
+      const stamp=getStamp(base);
       if(job.sourceStamp!==stamp){job.sourceStamp=stamp;job.cursor=0;job.solutionList=[];}
       const check=()=>{
-        if(job!==pendingTeacher||job.version!==uploadVersion)
-          throw Error('Tệp đã thay đổi; hãy biên dịch lại bản học sinh.');
+        if(job!==pendingTeacher||job.version!==uploadVersion)throw Error('Tệp đã thay đổi; hãy biên dịch lại bản học sinh.');
+        if(examData.sections!==sourceSections)throw Error('Đề học sinh đã thay đổi; hãy bấm bước 2 để giải theo bản đang mở.');
       };
+      const sourceSections=examData.sections;
+      const entries=questions.map((q,i)=>({id:i+1,q}));
+      const left=()=>entries.filter(({id})=>!job.solutionList[id-1]);
+      const save=(id,solved)=>{
+        if(solved&&!job.solutionList[id-1]){job.solutionList[id-1]=solved;job.cursor++;}
+      };
+      const progress=(group,tail='')=>showStatus('Bản giáo viên: '+job.cursor+' / '+entries.length+' lời giải. '+(tail||'Đang giải mục '+group.map(o=>o.id).join(', ')+'…')+' Bản học sinh vẫn xuất được.','info');
+      const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+      const isTemporary=e=>e?.temporaryGemini||e?.name==='AbortError'||e?.name==='TypeError';
+      let hadTemporary=false, temporaryStreak=0;
       try{
         const endpoint=getSelectedApiTarget(key);
-        async function solveGroup(group){
+        const schema={type:'object',properties:{id:{type:'string'},answer:{type:'string'},solution:{type:'string'}},required:['id','answer','solution']};
+        async function fetchGroup(group,singleJson=false){
           check();
-          const parts=[{text:'Giải đúng '+group.length+' câu đã được chép từ bản học sinh. Không chép lại đề hay sửa đề. '+
-            'Trả văn bản theo thứ tự. Cho mỗi mục: dòng @@ITEM n (n là số tạm trong yêu cầu), @@ANSWER và một chữ cái chỉ nếu chọn đúng một phương án, @@SOLUTION, lời giải từng bước (giữ các ý a/b/c/d), @@ENDITEM. Sau mục cuối ghi đúng một dòng @@END. Để @@ANSWER trống nếu không xác định được đáp án trắc nghiệm; giải thích dữ kiện bất định, không đoán.'}];
-          group.forEach((q,i)=>{
-            parts.push({text:'Mục '+(i+1)+': '+JSON.stringify({number:q.number,stem:q.stem,options:q.options,kind:q.kind})+
+          progress(group);
+          const parts=[{text:'Giải đúng '+group.length+' câu dưới đây theo nội dung bản học sinh, không chép lại hay sửa đề. Giải đủ các ý a/b/c/d nếu có, dùng LaTeX $...$. '+
+            'Đáp án trắc nghiệm: ghi một chữ cái đúng, hoặc ? nếu không xác định được và giải thích vì sao. Câu khác có thể để trống đáp án. '+
+            (singleJson?'Trả một đối tượng JSON có id đúng nguyên mã Q'+group[0].id+', answer và solution (lời giải chi tiết đầy đủ).':
+            'Mỗi mục phải có đúng mã Q đã cho (không đánh số lại). Định dạng các dòng: @@ITEM Q<mã>, @@ANSWER <đáp án>, @@SOLUTION, lời giải chi tiết, @@ENDITEM. Dòng cuối @@END. Không dùng khối mã. Mẫu ký hiệu: @@ITEM Q'+group[0].id+'.')}];
+          group.forEach(({q,id})=>{
+            parts.push({text:'Mã Q'+id+': '+JSON.stringify({number:q.number,stem:q.stem,options:q.options,kind:q.kind})+
               (q.questionSvg&&!q.questionImage?'\nHình gốc: '+q.questionSvg:'')});
             if(q.questionImage)parts.push({inline_data:{mime_type:'image/jpeg',data:q.questionImage.split(',')[1]}});
           });
           try{
-            const text=await requestGeminiExam(endpoint,parts,'Bước 2 · ',false,'plain');
-            check();return parseSolutionGroup(text,group.length);
+            const result=await requestGeminiExam(endpoint,parts,'Bước 2 · ',false,singleJson?schema:'plain',!singleJson);
+            check();
+            temporaryStreak=0;
+            if(singleJson){
+              const one=group[0];
+              if(result?.id==='Q'+one.id)save(one.id,validateTeacherSolution(one.q,result.answer,result.solution));
+            }else{
+              for(const [id,solved] of parseSolutionGroup(result,group))save(id,solved);
+            }
           }catch(e){
-            check();if(!e.splitPdfBatch||group.length<2)throw e;
-            const mid=Math.ceil(group.length/2);
-            return [...await solveGroup(group.slice(0,mid)),...await solveGroup(group.slice(mid))];
+            check();
+            if(e.splitPdfBatch)return;
+            if(isTemporary(e)){
+              hadTemporary=true;
+              if(++temporaryStreak>=3)throw Error('Kết nối Gemini vẫn gián đoạn sau nhiều lần thử. Chờ mạng ổn định rồi tiếp tục.');
+              await pause(1000*temporaryStreak);return;
+            }
+            throw e; // Do not power through quota, permission or configuration errors.
           }
         }
-        while(job.cursor<questions.length){
-          showStatus('Bản học sinh đã sẵn sàng. Đang giải '+(job.cursor+1)+'–'+Math.min(job.cursor+5,questions.length)+' / '+questions.length+' câu cho bản giáo viên…','info');
-          const solved=await solveGroup(questions.slice(job.cursor,job.cursor+5));
-          check();job.solutionList.push(...solved);job.cursor+=solved.length;
+        const work=left();
+        for(let i=0;i<work.length;i+=5)await fetchGroup(work.slice(i,i+5));
+        // Finish other groups first, then retry only the missing questions.
+        for(let round=0;round<2 && left().length;round++){
+          progress([], 'Đang tự thử lại các mục chưa đủ lời giải…');
+          await pause(hadTemporary?(round+1)*2500:500);
+          for(const one of left())await fetchGroup([one],round===0);
+        }
+        check();
+        if(getStamp(examData.sections)!==stamp)
+          throw Error('Đề học sinh đã được chỉnh trong lúc giải. Hãy bấm bước 2 để giải theo bản đã chỉnh.');
+        const missing=left();
+        if(missing.length){
+          const ids=missing.slice(0,8).map(o=>o.id).join(', ')+(missing.length>8?'…':'');
+          throw Error('Đã tự thử lại nhưng còn '+missing.length+' mục chưa đủ lời giải (thứ tự trong cả tệp: '+ids+').');
         }
         questions.forEach((q,i)=>{
-          q.correctAnswer=job.solutionList[i].correctAnswer;
-          q.explanation=job.solutionList[i].explanation;
+          const one=job.solutionList[i];
+          q.correctAnswer=one.correctAnswer;
+          q.explanation=one.explanation;
+          q.needsReview=q.needsReview||one.needsReview;
         });
-        check();
-        const currentStamp=JSON.stringify(examData.sections.flatMap(s=>s.questions.map(q=>[q.number,q.stem,q.options,q.kind,q.questionImage||q.questionSvg])));
-        if(currentStamp!==stamp)throw Error('Đề học sinh đã được chỉnh trong lúc giải. Hãy bấm bước 2 để giải theo bản đã chỉnh.');
         acceptAiExam({sections:base},true,n=>'Đã tạo bản giáo viên: '+n+' câu có lời giải. Bản học sinh giữ nguyên nội dung.');
       }catch(e){
-        showStatus('Chưa hoàn tất bản giáo viên. Bản học sinh vẫn dùng được. '+e.message+
-          (job.cursor?' Đã giữ '+job.cursor+' lời giải; bấm bước 2 để tiếp tục.':''),'error');
+        if(job===pendingTeacher)showStatus('Chưa hoàn tất bản giáo viên. Bản học sinh vẫn dùng được. '+e.message+
+          (job.cursor?' Đã giữ '+job.cursor+' / '+entries.length+' lời giải; bấm bước 2 để chỉ tiếp tục các mục còn thiếu.':''),'error');
       }finally{
         solvingStagedPdf=false;cbtn.disabled=false;refreshPdfActions();
       }
