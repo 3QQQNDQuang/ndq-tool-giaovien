@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 14</title>
+  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 15</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
@@ -346,7 +346,7 @@ SOFTWARE.
       </div>
       <div>
         <h1 class="font-bold text-sm sm:text-base leading-tight">Biên Soạn Đề Thi & Lời Giải Pro</h1>
-        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 14</span>
+        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 15</span>
         <p class="text-[11px] text-slate-300">Toán · Lý · Hóa — Chuẩn mũ góc VN · Xem trước A4 · Xuất Word & PDF</p>
       </div>
     </div>
@@ -518,6 +518,9 @@ SOFTWARE.
         <span id="compileLabel">Biên dịch & Giải chi tiết ngay</span>
       </button>
 
+      <button id="solvePdfBtn" type="button" hidden onclick="solveStagedPdf()"
+        class="w-full py-3 px-4 rounded-xl bg-emerald-700 text-white font-bold text-sm disabled:opacity-50">2. Tạo bản giáo viên</button>
+
       <section id="manualAiPanel" hidden class="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2 text-xs text-slate-700">
         <p id="manualAiInstructions">Không cần API key. Sao chép yêu cầu sang AI, rồi dán kết quả về đây.</p>
         <a id="manualChatgptLink" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer"
@@ -573,7 +576,7 @@ SOFTWARE.
 
         <!-- Direct Export Buttons -->
         <div class="flex flex-wrap items-center gap-1.5">
-          <button onclick="exportWord('teacher')"
+          <button id="downloadWordTeacher" onclick="exportWord('teacher')"
             class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1 shadow-sm transition">
             <span>Word GV (.docx)</span>
           </button>
@@ -1315,6 +1318,25 @@ SOFTWARE.
       renderVisualEditor();
     }
 
+    let pendingTeacher=null;
+    let solvingStagedPdf=false;
+
+    function refreshPdfActions() {
+      const manual=isManualProvider();
+      document.getElementById('compileLabel').textContent=manual?'Tạo và sao chép yêu cầu':
+        uploadedPdf?'1. Biên dịch đề học sinh':'Biên dịch & Giải chi tiết ngay';
+      const btn=document.getElementById('solvePdfBtn');
+      btn.hidden=manual||!pendingTeacher||pendingTeacher.version!==uploadVersion;
+      btn.disabled=solvingStagedPdf||document.getElementById('compileBtn').disabled;
+      if(pendingTeacher)btn.textContent=pendingTeacher.cursor?'2. Tiếp tục tạo bản giáo viên':'2. Tạo bản giáo viên';
+      for(const id of ['downloadWordTeacher','downloadPdfTeacher']){
+        const control=document.getElementById(id);
+        control.disabled=!!examData.pendingSolutions;
+        control.classList.toggle('opacity-50',control.disabled);
+        control.title=control.disabled?'Cần tạo xong bản giáo viên trước khi xuất.':'';
+      }
+    }
+
     function switchView(view) {
       currentView = view;
       const tabs = {
@@ -1371,7 +1393,7 @@ SOFTWARE.
           showStatus('Đã đọc nội dung tệp. Thầy có thể bấm biên dịch.','success');
         }
       }catch(e){if(generation===uploadVersion)showStatus('Không đọc được tệp: '+e.message,'error');}
-      finally{if(generation===uploadVersion)readingFile=false;}
+      finally{if(generation===uploadVersion){readingFile=false;refreshPdfActions();}}
     }
 
     function clearUploadedFile() {
@@ -1381,6 +1403,7 @@ SOFTWARE.
       document.getElementById('fileInput').value='';
       document.getElementById('fileBadge').classList.add('hidden');
       document.getElementById('statusBox').classList.add('hidden');
+      refreshPdfActions();
     }
 
     function fileToBase64(file) {
@@ -1548,6 +1571,62 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       return expected?.length>0&&actual.length===expected.length&&actual.every((key,i)=>key===expected[i]);
     }
 
+    async function readPdfInSourceGroups(endpoint,parts,page,source,boundary,check,label){
+      const {lines,marks}=source;
+      const groups=[];
+      for(const mark of marks){
+        if(!groups.length||groups.at(-1).title!==mark.section)groups.push({title:mark.section,marks:[]});
+        groups.at(-1).marks.push(mark);
+      }
+      const byPage=new Map();
+      for(let i=1;i<parts.length-1;i+=2){
+        const m=/^TRANG (?:ĐÍCH|THAM CHIẾU) (\d+)/.exec(parts[i].text||'');
+        if(m&&parts[i+1].inline_data)byPage.set(Number(m[1]),parts[i+1]);
+      }
+      const fail=message=>{throw Object.assign(Error(message),{splitPdfBatch:true});};
+      async function read(group,slice){
+        check();
+        const first=marks.indexOf(slice[0]),last=marks.indexOf(slice.at(-1));
+        const limit=marks[last+1]?.index??lines.length;
+        const sourceText=lines.slice(slice[0].index,limit).join('\n')
+          .split(/\n(?=\s*PHẦN\s+[IVX]+\b)/iu)[0];
+        const follow=last===marks.length-1&&boundary;
+        const keys=slice.map(m=>m.key);
+        const exact='\nLƯỢT NÀY CHỈ CHÉP '+slice.length+' CÂU TRONG MỘT NHÓM, không chép cả trang. '+
+          'Giữ đúng các nhãn theo thứ tự: '+slice.map(m=>m.label).join(', ')+'. '+
+          'Phần: '+(group.title||'(nối phần đang có)')+'. Trả một khối @@SECTION. Ghi đúng @@COUNT '+slice.length+'. '+
+          'Không lấy câu ngoài nhóm, dù có thấy trên hình. Các ý a), b), c), d) thuộc cùng câu. '+
+          'Văn bản vùng cần đọc:\n'+sourceText+(follow?'\nNội dung nối của '+follow.label+' ở đầu trang '+(page+1)+':\n'+follow.tail:'');
+        const restricted=[{text:parts[0].text+exact},{text:'TRANG ĐÍCH '+page+' · ảnh dùng đối chiếu đúng nhóm trên'}];
+        if(byPage.has(page))restricted.push(byPage.get(page));
+        if(follow&&byPage.has(page+1)){
+          restricted.push({text:'TRANG THAM CHIẾU '+(page+1)+' · chỉ lấy nội dung và hình ở đầu trang cho câu nối; không lấy câu mới.'},byPage.get(page+1));
+        }
+        showStatus(label+': đang đối chiếu '+(group.title||'phần tiếp theo')+' ('+slice.length+' câu)…','info');
+        try{
+          const raw=await requestGeminiExam(endpoint,restricted,label+' · ',true,'plain');
+          check();
+          const result=parsePlainPdfPage(raw,page,keys);
+          if(result.unreadablePages.length)fail('Gemini không đọc rõ nhóm câu này.');
+          const sec=result.sections[0];
+          if(result.sections.length!==1||!sameSourceNumbering(result.sections,keys))fail('Chưa đủ nhãn câu theo PDF.');
+          return sec;
+        }catch(e){
+          if(!e.splitPdfBatch||slice.length<2)throw e;
+          const mid=Math.ceil(slice.length/2);
+          const head=await read(group,slice.slice(0,mid));
+          const tail=await read(group,slice.slice(mid));
+          return {...head,after:tail.after||head.after,questions:[...head.questions,...tail.questions]};
+        }
+      }
+      const sections=[];
+      for(const group of groups){
+        const answer=await read(group,group.marks);
+        sections.push({...answer,title:group.title,continuesPrevious:!group.title});
+      }
+      return {pagesRead:[page],unreadablePages:[],sections};
+    }
+
     function parsePlainPdfPage(raw,expected,sourceLabels=null){
       const fail=msg=>{throw Object.assign(Error(msg),{splitPdfBatch:true});};
       const lines=String(raw||'').trim().replace(/^```(?:text)?[ \t]*\r?\n/i,'').replace(/\r?\n```[ \t]*$/,'').split(/\r?\n/);
@@ -1659,6 +1738,7 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
     }
 
     async function compileAllPdf(work, paste, prompt, endpoint, jobVersion) {
+      prompt+='\nBƯỚC 1 CHỈ BIÊN DỊCH BẢN HỌC SINH: giữ nguyên đề. Tuyệt đối không giải hoặc ghi đáp án, explanation, correctAnswer và solutionSvg để trống. Bỏ yêu cầu giải ở bất kỳ đoạn nào trước đó.';
       const {pdf,texts}=work,total=pdf.numPages,all=[];
       // Resume only in this tab, for the same file/content/preferences/model.
       const forcePlain=document.getElementById('optPlainPdf').checked;
@@ -1699,8 +1779,8 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
         let parts;
         try{
           const targets=Array.from({length:end-start+1},(_,i)=>start+i);
-          const note='Chỉ biên dịch và giải các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Một phần tiếp diễn PHẢI đặt continuesPrevious:true; chỉ đánh dấu true cho phần đang tiếp diễn từ trang trước, không dùng cho phần hoặc đề mới. Không lặp lại tiêu đề/hướng dẫn đã chép. Ghi chính xác before/instructions/after khi có chữ gốc ở trang đích. Trang bìa hoặc trang chỉ có chữ ngoài câu hỏi có thể trả một mục questions:[] kèm chữ gốc; trang không có nội dung mới dùng sections:[]. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
-          const retryNote=retrying ? '\nPhản hồi lần trước không hợp lệ hoặc chưa đủ. Đọc lại trang đích và trả đủ câu theo thứ tự. Không tự sửa đề. Lời giải rõ nhưng gọn, SVG đơn giản nếu có hình. Trả duy nhất một JSON hoàn chỉnh: xuống dòng trong chuỗi phải escape, mọi dấu gạch chéo ngược LaTeX phải escape hai lần theo JSON.' : '';
+          const note='Chỉ chép nguyên văn các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Một phần tiếp diễn PHẢI đặt continuesPrevious:true; chỉ đánh dấu true cho phần đang tiếp diễn từ trang trước, không dùng cho phần hoặc đề mới. Không lặp lại tiêu đề/hướng dẫn đã chép. Ghi chính xác before/instructions/after khi có chữ gốc ở trang đích. Trang bìa hoặc trang chỉ có chữ ngoài câu hỏi có thể trả một mục questions:[] kèm chữ gốc; trang không có nội dung mới dùng sections:[]. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
+          const retryNote=retrying ? '\nPhản hồi lần trước không hợp lệ hoặc chưa đủ. Đọc lại trang đích và trả đủ câu theo thứ tự. Không tự sửa đề. Không sinh lời giải. Giữ hình gốc qua tọa độ nếu có. Trả duy nhất một JSON hoàn chỉnh: xuống dòng trong chuỗi phải escape, mọi dấu gạch chéo ngược LaTeX phải escape hai lần theo JSON.' : '';
           const teacherScan='\nBẢN GIÁO VIÊN: nhận biết ranh giới giữa phần đề và đáp án/hướng dẫn chấm. Sau chữ HẾT của một đề, các dòng Câu trong bảng lời giải hoặc cột Hướng dẫn/Điểm KHÔNG phải câu hỏi mới; trang chỉ chứa bảng chấm trả sections:[]. Nếu bắt đầu một đề mới thật sự thì đọc tiếp. Các khối Hướng dẫn giải, Đáp số, chữ đáp án màu hoặc bôi vàng chỉ dùng để kiểm tra lời giải; không chép vào câu hỏi hay lặp nguyên bảng. Giữ nguyên các dòng chỉ dẫn, điểm số đề bài và chữ HẾT tại đúng vị trí. Không biến một ảnh chụp/ảnh minh hoạ trong đề thành SVG dài. Nếu có hình đề, đặt figure:{page,x,y,w,h} là khung hình gốc (kèm nhãn/chú thích nếu có), tọa độ nguyên từ 0 đến 1000 trên toàn trang, gốc trên trái. Công cụ cắt ảnh gốc; questionSvg để trống. Hình trong bảng đáp án không phải hình đề.';
           const joinNotes=[
             incoming?'Phần đầu trang '+start+' trước nhãn '+sourcePages[start-1].marks[0].label+
@@ -1720,8 +1800,13 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
             parts.push(await pdfPagePart(pdf,page));
           }
           check();
-          const raw=await requestGeminiExam(endpoint,parts,label+' · ',true,separated?'plain':null);
-          const data=separated?parsePlainPdfPage(raw,start,sourceLabels):raw;
+          let data;
+          if(pass===3&&sourceLabels){
+            data=await readPdfInSourceGroups(endpoint,parts,start,sourcePages[start-1],outgoing,check,label);
+          }else{
+            const raw=await requestGeminiExam(endpoint,parts,label+' · ',true,separated?'plain':null);
+            data=separated?parsePlainPdfPage(raw,start,sourceLabels):raw;
+          }
           check();
           if(!Array.isArray(data?.pagesRead)||data.pagesRead.length!==targets.length||targets.some((p,i)=>p!==Number(data.pagesRead[i]))||!Array.isArray(data?.sections)){
             throw Object.assign(Error('Gemini chưa xác nhận đã đọc đủ các trang yêu cầu.'),{splitPdfBatch:true});
@@ -1729,7 +1814,7 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
           if(Array.isArray(data.unreadablePages)&&data.unreadablePages.length)throw Object.assign(Error('Gemini báo không đọc rõ trang '+data.unreadablePages.join(', ')+'.'),{splitPdfBatch:true});
           let clean=[];
           if(data.sections.length){
-            try{clean=verifyAiExam(data,!separated).sections;}
+            try{clean=verifyAiExam(data,false).sections;}
             catch(e){e.splitPdfBatch=true;throw e;}
           }
           if(sourceLabels && !sameSourceNumbering(clean,sourceLabels))
@@ -1747,7 +1832,7 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
                 try{q.questionImage=await cropSourceFigure(part,q.figure);}
                 catch{q.needsReview=true;}
               }else if(q.figure)q.needsReview=true;
-              if(separated) await solvePlainQuestion(q,sec.title,endpoint,label,check);
+              q.explanation='';q.correctAnswer='';q.solutionSvg='';
             }
           }
           check();
@@ -1867,7 +1952,7 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       document.getElementById('manualAiInstructions').textContent = provider === 'chatgpt_manual'
         ? 'Không cần API key. Sao chép yêu cầu sang ChatGPT, rồi dán kết quả về đây.'
         : 'Không cần API key. Sao chép yêu cầu sang Claude, DeepSeek hoặc AI thầy chọn, rồi dán kết quả về đây.';
-      document.getElementById('compileLabel').textContent = manual ? 'Tạo và sao chép yêu cầu' : 'Biên dịch & Giải chi tiết ngay';
+      refreshPdfActions();
       if (customInput) {
         if (provider === 'custom') customInput.classList.remove('hidden');
         else customInput.classList.add('hidden');
@@ -2030,13 +2115,107 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
         throw Error('AI không đọc rõ trang '+data.unreadablePages.join(', ')+'. Hãy gửi bản rõ hơn.');
       const result = verifyAiExam(data, requireSolutions);
       if(!result.count) throw Error('Không tìm thấy câu hỏi trong kết quả.');
+      pendingTeacher=null;
       examData = {sections: result.sections, fromSource:true};
+      refreshPdfActions();
       for(const id of ['optStudentAnswerSheet','optStudentWritingLines']) document.getElementById(id).checked=false;
       switchView('teacher');
       document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
       const lead = message ? message(result.count) : 'Đã nhập ' + result.count + ' câu. Thầy đối chiếu với đề gốc trước khi xuất Word / PDF.';
       const sourceWarning=data.sourceOrderWarning===true ? ' Có số câu trong văn bản PDF chưa khớp thứ tự bản biên dịch. Thầy đối chiếu trước khi sử dụng.' : '';
       showStatus(lead + (result.review ? ' Có '+result.review+' câu cần đối chiếu lời giải hoặc đáp án; công cụ không tự gán A/B/C/D.' : '') + sourceWarning, result.review || sourceWarning ? 'info' : 'success');
+    }
+
+    function stageStudentExam(result,total,version){
+      const safe=verifyAiExam(result,false);
+      if(!safe.count)throw Error('Không tìm thấy câu hỏi trong PDF.');
+      examData={sections:safe.sections,fromSource:true,pendingSolutions:true};
+      pendingTeacher={version,cursor:0,solutionList:[],sourceStamp:null};
+      for(const id of ['optStudentAnswerSheet','optStudentWritingLines'])document.getElementById(id).checked=false;
+      refreshPdfActions();
+      switchView('student');
+      const warning=result.sourceOrderWarning?' Có nhãn câu chưa khớp với PDF, thầy đối chiếu trước khi dùng.':'';
+      showStatus('Đã biên dịch bản học sinh: '+safe.count+' câu qua '+total+' trang. Có thể xuất Word/PDF HS; bấm bước 2 khi cần lời giải.'+warning,warning?'info':'success');
+    }
+
+    function parseSolutionGroup(raw,size){
+      const value=String(raw||'').trim().replace(/^```(?:text)?[ \t]*\r?\n/i,'').replace(/\r?\n```[ \t]*$/,'');
+      const fail=()=>{throw Object.assign(Error('Gemini chưa trả đủ lời giải cho nhóm câu.'),{splitPdfBatch:true});};
+      const lines=value.split(/\r?\n/);
+      if(lines.pop()!=='@@END')fail();
+      const solved=[];
+      let active=null;
+      for(const line of lines){
+        const m=/^@@ITEM (\d+)\s*$/.exec(line);
+        if(m&&!active&&Number(m[1])===solved.length+1)active={explanation:'',correctAnswer:'',state:0};
+        else if(active&&active.state===0&&/^@@ANSWER(?:\s|$)/.test(line)){
+          active.correctAnswer=line.slice(8).trim();active.state=1;
+        }else if(active&&active.state===1&&line==='@@SOLUTION'){active.state=2;}
+        else if(active&&active.state===2&&line==='@@ENDITEM'&&active.explanation.trim()){
+          solved.push(active);active=null;
+        }else if(active&&active.state===2&&!/^@@/.test(line)){active.explanation+=line+'\n';}
+        else if(line.trim())fail();
+      }
+      if(active||solved.length!==size)fail();
+      return solved;
+    }
+
+    async function solveStagedPdf(){
+      const job=pendingTeacher;
+      if(solvingStagedPdf||!job||job.version!==uploadVersion||isManualProvider())return;
+      const key=getEffectiveApiKey();
+      if(!key){showStatus('Nhập API key để tạo bản giáo viên. Bản học sinh vẫn xuất được.','error');return;}
+      const cbtn=document.getElementById('compileBtn');
+      if(cbtn.disabled)return;
+      solvingStagedPdf=true;cbtn.disabled=true;refreshPdfActions();
+      const base=structuredClone(examData.sections);
+      const questions=base.flatMap(s=>s.questions);
+      const sources=questions.map(q=>[q.number,q.stem,q.options,q.kind,q.questionImage||q.questionSvg]);
+      const stamp=JSON.stringify(sources);
+      if(job.sourceStamp!==stamp){job.sourceStamp=stamp;job.cursor=0;job.solutionList=[];}
+      const check=()=>{
+        if(job!==pendingTeacher||job.version!==uploadVersion)
+          throw Error('Tệp đã thay đổi; hãy biên dịch lại bản học sinh.');
+      };
+      try{
+        const endpoint=getSelectedApiTarget(key);
+        async function solveGroup(group){
+          check();
+          const parts=[{text:'Giải đúng '+group.length+' câu đã được chép từ bản học sinh. Không chép lại đề hay sửa đề. '+
+            'Trả văn bản theo thứ tự. Cho mỗi mục: dòng @@ITEM n (n là số tạm trong yêu cầu), @@ANSWER và một chữ cái chỉ nếu chọn đúng một phương án, @@SOLUTION, lời giải từng bước (giữ các ý a/b/c/d), @@ENDITEM. Sau mục cuối ghi đúng một dòng @@END. Để @@ANSWER trống nếu không xác định được đáp án trắc nghiệm; giải thích dữ kiện bất định, không đoán.'}];
+          group.forEach((q,i)=>{
+            parts.push({text:'Mục '+(i+1)+': '+JSON.stringify({number:q.number,stem:q.stem,options:q.options,kind:q.kind})+
+              (q.questionSvg&&!q.questionImage?'\nHình gốc: '+q.questionSvg:'')});
+            if(q.questionImage)parts.push({inline_data:{mime_type:'image/jpeg',data:q.questionImage.split(',')[1]}});
+          });
+          try{
+            const text=await requestGeminiExam(endpoint,parts,'Bước 2 · ',false,'plain');
+            check();return parseSolutionGroup(text,group.length);
+          }catch(e){
+            check();if(!e.splitPdfBatch||group.length<2)throw e;
+            const mid=Math.ceil(group.length/2);
+            return [...await solveGroup(group.slice(0,mid)),...await solveGroup(group.slice(mid))];
+          }
+        }
+        while(job.cursor<questions.length){
+          showStatus('Bản học sinh đã sẵn sàng. Đang giải '+(job.cursor+1)+'–'+Math.min(job.cursor+5,questions.length)+' / '+questions.length+' câu cho bản giáo viên…','info');
+          const solved=await solveGroup(questions.slice(job.cursor,job.cursor+5));
+          check();job.solutionList.push(...solved);job.cursor+=solved.length;
+        }
+        questions.forEach((q,i)=>{
+          q.correctAnswer=job.solutionList[i].correctAnswer;
+          q.explanation=job.solutionList[i].explanation;
+        });
+        check();
+        const currentStamp=JSON.stringify(examData.sections.flatMap(s=>s.questions.map(q=>[q.number,q.stem,q.options,q.kind,q.questionImage||q.questionSvg])));
+        if(currentStamp!==stamp)throw Error('Đề học sinh đã được chỉnh trong lúc giải. Hãy bấm bước 2 để giải theo bản đã chỉnh.');
+        acceptAiExam({sections:base},true,n=>'Đã tạo bản giáo viên: '+n+' câu có lời giải. Bản học sinh giữ nguyên nội dung.');
+      }catch(e){
+        showStatus('Chưa hoàn tất bản giáo viên. Bản học sinh vẫn dùng được. '+e.message+
+          (job.cursor?' Đã giữ '+job.cursor+' lời giải; bấm bước 2 để tiếp tục.':''),'error');
+      }finally{
+        solvingStagedPdf=false;cbtn.disabled=false;refreshPdfActions();
+      }
     }
 
     async function pasteManualAiResult() {
@@ -2102,7 +2281,8 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       const btn = document.getElementById('compileBtn');
       btn.disabled = true;
       btn.classList.add('opacity-70');
-      showStatus('Đang đọc đề gốc và giải từng câu…', 'info');
+      refreshPdfActions();
+      showStatus(pdfWork?'Đang chép đề học sinh…':'Đang đọc đề gốc và giải từng câu…', 'info');
 
       const subject = document.getElementById('subjectSelect').value;
       const grade = document.getElementById('gradeSelect').value;
@@ -2139,7 +2319,7 @@ Chỉ trả JSON hợp lệ: object có unreadablePages (mảng số), sections 
         if(pdfWork){
           const total=pdfWork.pdf.numPages;
           const result=await compileAllPdf(pdfWork,pastedText,systemPrompt,endpoint,jobVersion);
-          acceptAiExam(result,true,n=>'Đã biên dịch qua '+total+' trang PDF: '+n+' câu. Thầy đối chiếu với đề gốc trước khi xuất Word hoặc PDF.');
+          stageStudentExam(result,total,jobVersion);
           return;
         }
 
@@ -2187,6 +2367,7 @@ Chỉ trả JSON hợp lệ: object có unreadablePages (mảng số), sections 
       } finally {
         btn.disabled = false;
         btn.classList.remove('opacity-70');
+        refreshPdfActions();
       }
     }
 
@@ -2488,6 +2669,7 @@ Chỉ trả JSON hợp lệ: object có unreadablePages (mảng số), sections 
       return mode === 'teacher' ? 'De_Thi_Loi_Giai_Giao_Vien' : 'De_In_Hoc_Sinh';
     }
     async function exportWord(mode) {
+      if (mode==='teacher'&&examData.pendingSolutions){showExportStatus('Hãy tạo xong bản giáo viên trước khi xuất.',true);return;}
       if (wordExportBusy) return;
       wordExportBusy=true;
       showExportStatus('Đang tạo tệp Word…');
@@ -2511,6 +2693,7 @@ Chỉ trả JSON hợp lệ: object có unreadablePages (mảng số), sections 
     }
 
     function exportPDF(mode) {
+      if (mode==='teacher'&&examData.pendingSolutions){showExportStatus('Hãy tạo xong bản giáo viên trước khi xuất.',true);return;}
       const print=document.getElementById('printExam');
       try {
         print.innerHTML=buildExamHtml(mode);
@@ -2526,7 +2709,7 @@ Chỉ trả JSON hợp lệ: object có unreadablePages (mảng số), sections 
     const initialAppTitle=document.title;
     let selectedPrintMode = null;
     window.addEventListener('beforeprint',()=>{
-      if (!selectedPrintMode) document.getElementById('printExam').innerHTML=buildExamHtml(currentView === 'student' ? 'student' : 'teacher');
+      if (!selectedPrintMode) document.getElementById('printExam').innerHTML=buildExamHtml(currentView === 'student'||examData.pendingSolutions ? 'student' : 'teacher');
     });
     window.addEventListener('afterprint',()=>{
       selectedPrintMode=null;
