@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 13</title>
+  <title>Biên Soạn Đề Thi & Lời Giải Pro · Bản PDF Scan 14</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
@@ -346,7 +346,7 @@ SOFTWARE.
       </div>
       <div>
         <h1 class="font-bold text-sm sm:text-base leading-tight">Biên Soạn Đề Thi & Lời Giải Pro</h1>
-        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 13</span>
+        <span id="scanBuildBadge" class="inline-block rounded bg-emerald-100 text-emerald-900 px-2 py-0.5 text-[10px] font-semibold">Bản PDF Scan 14</span>
         <p class="text-[11px] text-slate-300">Toán · Lý · Hóa — Chuẩn mũ góc VN · Xem trước A4 · Xuất Word & PDF</p>
       </div>
     </div>
@@ -1513,7 +1513,42 @@ SOFTWARE.
 Sau đó, với mỗi phần, viết một dòng @@SECTION NEW hoặc @@SECTION CONT (chỉ CONT nếu phần nối từ trang trước). Các dòng @@BEFORE, @@TITLE, @@INSTRUCTIONS, @@AFTER chứa nguyên văn đầu đề, tiêu đề phần, hướng dẫn hoặc cuối đề nếu thực sự có; đặt nội dung sau một khoảng trắng trên cùng dòng và có thể tiếp tục xuống các dòng sau.
 Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để trống), @@KIND mcq hoặc truefalse hoặc short hoặc written hoặc mixed, @@STEM nội-dung-gốc. Mỗi phương án trắc nghiệm viết một dòng @@OPTION nguyên-phương-án-và-nhãn. Giữ các ý nhỏ và mệnh đề đúng sai trong STEM, không biến thành phương án. Nếu có hình gốc, dùng @@FIGURE trang x y w h (5 số nguyên theo khung 0–1000); không có thì bỏ dòng. Kết thúc từng câu bằng @@ENDQUESTION, từng phần bằng @@ENDSECTION. Kết thúc trang bằng @@END. Trang chỉ có bảng hướng dẫn chấm dùng @@COUNT 0 và @@END; không chép các dòng đánh số trong bảng chấm. Nếu trang không đọc rõ, trả @@PAGE số-trang rồi @@UNREADABLE rồi @@END, không đoán. Không ghi thêm vật liệu minh hoạ hoặc lời giải.`;
 
-    function parsePlainPdfPage(raw,expected){
+    const sourceQuestionRe=/^[ \t]*(Câu|Bài)[ \t]*(\d+(?:\.\d+)*)(?:[ \t]*[.:)])(?=\s|$)/iu;
+    const sourceQuestionKey=(label)=>{
+      const m=/^\s*(Câu|Bài)\s*(\d+(?:\.\d+)*)\b/iu.exec(String(label||'').normalize('NFC'));
+      return m ? m[1].toLowerCase()+' '+m[2] : '';
+    };
+    function sourcePageQuestionMarks(text){
+      const lines=String(text||'').normalize('NFC').split(/\r?\n/);
+      const marks=[];
+      let section='';
+      for(let i=0;i<lines.length;i++){
+        const line=lines[i].trim();
+        if(/^(?:[-–—\s]*)HẾT(?:[-–—.\s]*)$/iu.test(line))break;
+        if(/^PHẦN\s+[IVX]+\b/iu.test(line))section=line;
+        const m=sourceQuestionRe.exec(line);
+        if(m)marks.push({index:i,key:sourceQuestionKey(m[0]),label:m[0].trim(),bare:line===m[0].trim(),section});
+      }
+      return {lines,marks};
+    }
+    function splitQuestionBoundaries(texts){
+      const pages=texts.map(sourcePageQuestionMarks);
+      return pages.map((cur,index)=>{
+        const next=pages[index+1];
+        if(!next||!next.marks.length||!cur.marks.length)return null;
+        const last=cur.marks.at(-1);
+        if(!last.bare||cur.lines.slice(last.index+1).some(x=>x.trim()))return null;
+        const tail=next.lines.slice(0,next.marks[0].index).join('\n').trim();
+        if(!tail||!/\p{L}/u.test(tail)||/(?:^|\n)\s*(?:PHẦN\s+[IVX]+\b|MÃ ĐỀ|ĐỀ KIỂM TRA|HƯỚNG DẪN CHẤM)/iu.test(tail))return null;
+        return {label:last.label,section:last.section,tail:tail.slice(0,2600)};
+      });
+    }
+    function sameSourceNumbering(sections,expected){
+      const actual=sections.flatMap(sec=>(sec.questions||[]).map(q=>sourceQuestionKey(q.number)));
+      return expected?.length>0&&actual.length===expected.length&&actual.every((key,i)=>key===expected[i]);
+    }
+
+    function parsePlainPdfPage(raw,expected,sourceLabels=null){
       const fail=msg=>{throw Object.assign(Error(msg),{splitPdfBatch:true});};
       const lines=String(raw||'').trim().replace(/^```(?:text)?[ \t]*\r?\n/i,'').replace(/\r?\n```[ \t]*$/,'').split(/\r?\n/);
       const header=/^@@PAGE\s+(\d+)\s*$/.exec(lines.shift()||'');
@@ -1556,7 +1591,9 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
           q.figure={page,x,y,w,h};
         }else fail('Cách đánh dấu phần hoặc câu trong văn bản chưa đúng.');
       }
-      if(active||q||total!==Number(count[1]))fail('Số câu nhận được chưa khớp với trang nguồn.');
+      if(active||q)fail('Gemini chưa trả trọn phần hoặc câu.');
+      if(total!==Number(count[1])&&!sameSourceNumbering(sections,sourceLabels))
+        fail('Gemini báo '+count[1]+' câu nhưng chỉ nhận được '+total+' câu đầy đủ.');
       return {pagesRead:[expected],unreadablePages:[],sections};
     }
 
@@ -1625,6 +1662,8 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       const {pdf,texts}=work,total=pdf.numPages,all=[];
       // Resume only in this tab, for the same file/content/preferences/model.
       const forcePlain=document.getElementById('optPlainPdf').checked;
+      const sourcePages=texts.map(sourcePageQuestionMarks);
+      const boundaries=splitQuestionBoundaries(texts);
       const fingerprint=JSON.stringify([paste,prompt,endpoint.url,endpoint.apiKey||'',forcePlain]);
       if(work.resume?.fingerprint!==fingerprint)work.resume={fingerprint,done:new Map()};
       const done=work.resume.done;
@@ -1654,6 +1693,8 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
           await batch(start,start);await batch(end,end);return;
         }
         const label=(start===end?'Trang '+start:'Trang '+start+'–'+end)+' / '+total;
+        const incoming=boundaries[start-2],outgoing=boundaries[end-1];
+        const sourceLabels=start===end&&(incoming||outgoing) ? sourcePages[start-1].marks.map(x=>x.key) : null;
         showStatus(label+(separated ? ': đang tách phần đề và lời giải…' : retrying ? ': đang thử lại riêng trang này…' : ': đang đọc và giải…'),'info');
         let parts;
         try{
@@ -1661,7 +1702,17 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
           const note='Chỉ biên dịch và giải các câu BẮT ĐẦU ở trang '+targets.join(', ')+'. Có thể dùng trang tham chiếu trước/sau để nhận ra câu nối trang và lấy đủ dữ kiện, phương án hoặc hình vẽ. Không chép thêm câu bắt đầu trên trang tham chiếu, không lặp câu nối từ trang trước. Dựa vào hình ảnh khi văn bản trích xuất sai hoặc không có. Giữ nguyên thứ tự. Một phần tiếp diễn PHẢI đặt continuesPrevious:true; chỉ đánh dấu true cho phần đang tiếp diễn từ trang trước, không dùng cho phần hoặc đề mới. Không lặp lại tiêu đề/hướng dẫn đã chép. Ghi chính xác before/instructions/after khi có chữ gốc ở trang đích. Trang bìa hoặc trang chỉ có chữ ngoài câu hỏi có thể trả một mục questions:[] kèm chữ gốc; trang không có nội dung mới dùng sections:[]. Trả JSON dạng {"pagesRead":'+JSON.stringify(targets)+',"unreadablePages":[],"sections":[...]}. Chỉ ghi trang đích đã xem đầy đủ trong pagesRead. Ghi trang đích bị mờ hoặc thiếu dữ kiện không thể đọc vào unreadablePages. Nếu không có câu mới, sections là [].';
           const retryNote=retrying ? '\nPhản hồi lần trước không hợp lệ hoặc chưa đủ. Đọc lại trang đích và trả đủ câu theo thứ tự. Không tự sửa đề. Lời giải rõ nhưng gọn, SVG đơn giản nếu có hình. Trả duy nhất một JSON hoàn chỉnh: xuống dòng trong chuỗi phải escape, mọi dấu gạch chéo ngược LaTeX phải escape hai lần theo JSON.' : '';
           const teacherScan='\nBẢN GIÁO VIÊN: nhận biết ranh giới giữa phần đề và đáp án/hướng dẫn chấm. Sau chữ HẾT của một đề, các dòng Câu trong bảng lời giải hoặc cột Hướng dẫn/Điểm KHÔNG phải câu hỏi mới; trang chỉ chứa bảng chấm trả sections:[]. Nếu bắt đầu một đề mới thật sự thì đọc tiếp. Các khối Hướng dẫn giải, Đáp số, chữ đáp án màu hoặc bôi vàng chỉ dùng để kiểm tra lời giải; không chép vào câu hỏi hay lặp nguyên bảng. Giữ nguyên các dòng chỉ dẫn, điểm số đề bài và chữ HẾT tại đúng vị trí. Không biến một ảnh chụp/ảnh minh hoạ trong đề thành SVG dài. Nếu có hình đề, đặt figure:{page,x,y,w,h} là khung hình gốc (kèm nhãn/chú thích nếu có), tọa độ nguyên từ 0 đến 1000 trên toàn trang, gốc trên trái. Công cụ cắt ảnh gốc; questionSvg để trống. Hình trong bảng đáp án không phải hình đề.';
-          parts=[{text:prompt+'\n\n'+note+teacherScan+(separated?'\n'+plainPageGuide:retryNote)+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
+          const joinNotes=[
+            incoming?'Phần đầu trang '+start+' trước nhãn '+sourcePages[start-1].marks[0].label+
+              ' (có thể có hình) nối '+incoming.label+' từ cuối trang '+(start-1)+'. Không đếm lại câu này.':'',
+            outgoing?'Nhãn '+outgoing.label+' ('+outgoing.section+') ở cuối trang '+end+
+              ' là câu BẮT ĐẦU ở trang này. Phải chép trọn câu vào phần đó từ chữ và hình ở đầu trang '+(end+1)+
+              ', trước nhãn '+sourcePages[end].marks[0].label+'. Đừng bỏ nhãn chỉ vì hết trang. Văn bản tham chiếu của đoạn nối: '+outgoing.tail:'',
+            sourceLabels?'Đối chiếu số câu theo thứ tự in trên trang: '+sourceLabels.join(', ')+
+              '. Đây là '+sourceLabels.length+' câu, kể cả số được đánh lại ở phần mới. Các ý a), b), c), d) và dòng ô đáp số không phải câu riêng.':'',
+            'Một hình có thể nằm trước dòng ghi số câu; ghép theo nội dung câu, không mặc định gắn cho câu liền trước.'
+          ].filter(Boolean).join('\n');
+          parts=[{text:prompt+'\n\n'+note+teacherScan+(separated?'\n'+plainPageGuide:retryNote)+'\n'+joinNotes+(paste?'\nGhi chú của người dùng:\n'+paste:'')}];
           if(prepared) parts.push(...prepared);
           else for(let page=Math.max(1,start-1);page<=Math.min(total,end+1);page++){
             check();
@@ -1670,7 +1721,7 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
           }
           check();
           const raw=await requestGeminiExam(endpoint,parts,label+' · ',true,separated?'plain':null);
-          const data=separated?parsePlainPdfPage(raw,start):raw;
+          const data=separated?parsePlainPdfPage(raw,start,sourceLabels):raw;
           check();
           if(!Array.isArray(data?.pagesRead)||data.pagesRead.length!==targets.length||targets.some((p,i)=>p!==Number(data.pagesRead[i]))||!Array.isArray(data?.sections)){
             throw Object.assign(Error('Gemini chưa xác nhận đã đọc đủ các trang yêu cầu.'),{splitPdfBatch:true});
@@ -1681,6 +1732,8 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
             try{clean=verifyAiExam(data,!separated).sections;}
             catch(e){e.splitPdfBatch=true;throw e;}
           }
+          if(sourceLabels && !sameSourceNumbering(clean,sourceLabels))
+            throw Object.assign(Error('Chưa khớp đủ số câu quanh chỗ nối trang; không bỏ qua câu.'),{splitPdfBatch:true});
           const pageParts=new Map();
           for(let i=1;i<parts.length-1;i+=2){
             const m=/^TRANG (?:ĐÍCH|THAM CHIẾU) (\d+)/.exec(parts[i].text||'');
@@ -1715,7 +1768,9 @@ Với mỗi câu viết @@QUESTION nhãn-câu-gốc (không có nhãn thì để
       }
       for(let start=1;start<=total;){
         // Scanned pages are always the sole target, never just supporting context.
-        const pair=!forcePlain&&start<total&&texts[start-1].length>=30&&texts[start].length>=30;
+        // Process both sides separately so each label has a single owning page.
+        const pair=!forcePlain&&start<total&&!boundaries[start-2]&&!boundaries[start-1]&&!boundaries[start]&&
+          texts[start-1].length>=30&&texts[start].length>=30;
         const end=pair?start+1:start;
         await batch(start,end,forcePlain?2:0);
         start=end+1;
